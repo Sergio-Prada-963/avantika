@@ -28,6 +28,12 @@
                         </div>
                     </div>
                 </setting>
+                <setting id="demand_location_setting" string="Ubicaciones de Existencias para Compra por Demanda"
+                    help="Solo se revisan las existencias de estas ubicaciones (incluidas sus sub-ubicaciones) para decidir cuánto comprar por cada demanda. Vacío = todas las ubicaciones internas">
+                    <field name="demand_location_ids" widget="many2many_tags"
+                        domain="[('usage', '=', 'internal'), ('company_id', 'in', [company_id, False])]"
+                        options="{'no_create': True}"/>
+                </setting>
             </xpath>
         </field>
     </record>

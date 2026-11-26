@@ -1,15 +1,6 @@
 # -*- coding: utf-8 -*-
-from odoo import api, fields, models
+from odoo import _, api, fields, models
 
-INVOICE_LINE_TRIGGER_FIELDS = (
-    'invoice_line_ids',
-)
-# A7: campos del encabezado que deciden las retenciones
-MOVE_TRIGGER_FIELDS = {
-    'invoice_line_ids', 'line_ids', 'partner_id', 'currency_id',
-    'city_declaration_id', 'fiscal_position_id', 'partner_shipping_id',
-    'invoice_date',
-}
 MOVE_TYPE_TAX_USE = {
     'out_invoice': 'sale',
     'out_refund': 'sale',
@@ -34,27 +25,26 @@ class AccountMove(models.Model):
              "manda sobre todas las líneas.",
     )
 
-    @api.onchange(*INVOICE_LINE_TRIGGER_FIELDS, 'city_declaration_id', 'fiscal_position_id',
-                  'partner_id', 'partner_shipping_id', 'invoice_date', 'currency_id')
-    def _onchange_sync_uvt_withholding_taxes(self):
-        self._wbt_sync_withholding_taxes()
-
     @api.model_create_multi
     def create(self, vals_list):
-        moves = super().create(vals_list)
+        moves = super(AccountMove, self.with_context(wbt_doc_op=True)).create(vals_list)
+        moves = moves.with_context(wbt_doc_op=False)
         moves._wbt_sync_withholding_taxes()
         return moves
 
     def write(self, vals):
-        res = super().write(vals)
-        if MOVE_TRIGGER_FIELDS & set(vals):
-            self._wbt_sync_withholding_taxes()
-        return res
+        return self._wbt_write_new_lines(
+            vals, lambda v: super(AccountMove, self.with_context(wbt_doc_op=True)).write(v))
 
-    def _post(self, soft=True):
-        # Respaldo final antes de contabilizar.
+    def action_update_fpos_values(self):
+        # Botón "Actualizar impuestos y cuentas": único recálculo de las líneas existentes.
+        res = super(AccountMove, self.with_context(wbt_no_tax_log=True)).action_update_fpos_values()
         self._wbt_sync_withholding_taxes()
-        return super()._post(soft=soft)
+        for move in self.filtered('partner_id'):
+            move.message_post(body=_(
+                "Se han vuelto a calcular los impuestos de los productos según la posición fiscal %s.",
+                move.fiscal_position_id._get_html_link() if move.fiscal_position_id else ""))
+        return res
 
     # ------------------------------------------------------------------
     # Implementación del mixin
@@ -77,8 +67,14 @@ class AccountMove(models.Model):
     def _wbt_lines_field(self):
         return 'invoice_line_ids'
 
+    def _wbt_lines_fields(self):
+        return ['invoice_line_ids', 'line_ids']
+
     def _wbt_date(self):
         return self.invoice_date or self.date or fields.Date.context_today(self)
+
+    def _wbt_line_account(self, line):
+        return line.account_id
 
     def _wbt_line_city(self, line, kind):
         City = self.env['res.city']
@@ -104,10 +100,15 @@ class AccountMove(models.Model):
 class AccountMoveLine(models.Model):
     _inherit = 'account.move.line'
 
+    @api.model_create_multi
+    def create(self, vals_list):
+        lines = super().create(vals_list)
+        product_lines = lines.filtered(lambda l: l.display_type == 'product')
+        if product_lines:
+            product_lines.move_id._wbt_sync_new_lines(product_lines)
+        return lines
+
     def write(self, vals):
-        res = super().write(vals)
-        if not self.env.context.get('wbt_skip_sync'):
-            moves = self.filtered(lambda l: l.display_type == 'product').move_id
-            if moves:
-                moves._wbt_sync_from_lines(self.filtered(lambda l: l.display_type == 'product'), vals)
-        return res
+        tracked = self.filtered(lambda l: l.display_type == 'product' and l.move_id.state == 'draft')
+        return self.env['wbt.withholding.mixin']._wbt_write_logging_taxes(
+            tracked, 'move_id', vals, super().write)

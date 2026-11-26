@@ -21,3 +21,7 @@ class ResConfigSettings(models.TransientModel):
         related='company_id.indicador_negro', readonly=False,
         string="Indicador Negro (días)",
     )
+    demand_location_ids = fields.Many2many(
+        related='company_id.demand_location_ids', readonly=False,
+        string="Ubicaciones para Compra por Demanda",
+    )

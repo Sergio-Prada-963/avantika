@@ -55,9 +55,11 @@ class SaleOrderLine(models.Model):
     product_qty_available = fields.Float(
         string="Cantidad Disponible en Inventario",
         compute='_compute_product_qty_available',
-        help="Disponible en general del producto, sumando TODAS las "
-             "ubicaciones internas de todas las bodegas/compañías "
-             "permitidas, neto de lo ya reservado (de cualquier línea). "
+        help="Disponible del producto en las ubicaciones configuradas en "
+             "Compras > Configuración > Ajustes (Ubicaciones para Compra por "
+             "Demanda) de las compañías permitidas, o en todas las "
+             "ubicaciones internas si no hay ninguna configurada; neto de lo "
+             "ya reservado (de cualquier línea). "
              "Calculado directo desde stock.quant, sin depender de "
              "qty_available/free_qty/virtual_available del producto.",
     )
@@ -220,15 +222,18 @@ class SaleOrderLine(models.Model):
         # producto SOLO como disparador (son los campos que Odoo invalida
         # cada vez que cambia algo en stock.quant/stock.move), no se usa su
         # valor en el cálculo.
+        # Solo se miran las ubicaciones configuradas en los ajustes de
+        # Compras (y sus hijas); sin configuración, todas las internas.
+        location_domain = [('location_id.usage', '=', 'internal')] \
+            + self.env.companies._get_demand_location_domain()
         for line in self:
             if not line.product_id:
                 line.product_qty_available = 0.0
                 continue
             quants = self.env['stock.quant'].search([
                 ('product_id', '=', line.product_id.id),
-                ('location_id.usage', '=', 'internal'),
                 ('company_id', 'in', self.env.companies.ids),
-            ])
+            ] + location_domain)
             on_hand = sum(quants.mapped('quantity'))
             reserved = sum(quants.mapped('reserved_quantity'))
             line.product_qty_available = on_hand - reserved

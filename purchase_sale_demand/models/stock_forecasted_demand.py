@@ -17,10 +17,22 @@ class StockForecastedProductProductDemand(models.AbstractModel):
         res = {}
 
         warehouses = self._get_all_warehouses()
-        all_wh_location_ids = [loc['id'] for loc in self.env['stock.location'].search_read(
-            [('id', 'child_of', warehouses.mapped('view_location_id').ids)],
-            ['id'],
-        )]
+        # Si hay ubicaciones configuradas en Compras > Ajustes, el reporte
+        # solo considera esas (y sus hijas): tanto el resumen (vía el
+        # contexto `location` que leen los campos de cantidad del producto)
+        # como las tablas por bodega (wh_location_ids recortado).
+        demand_locations = self.env.companies.demand_location_ids
+        if demand_locations:
+            self = self.with_context(location=demand_locations.ids)
+        location_filter = self.env.companies._get_demand_location_domain('id')
+
+        def _wh_location_ids(view_locations):
+            return [loc['id'] for loc in self.env['stock.location'].search_read(
+                [('id', 'child_of', view_locations.ids)] + location_filter,
+                ['id'],
+            )]
+
+        all_wh_location_ids = _wh_location_ids(warehouses.mapped('view_location_id'))
 
         # El resumen (a la mano/entrante/saliente/pronosticado) se calcula
         # UNA sola vez con las ubicaciones de TODAS las bodegas: los campos
@@ -39,10 +51,10 @@ class StockForecastedProductProductDemand(models.AbstractModel):
         # concatenan los resultados, marcando de qué bodega viene cada línea.
         lines = []
         for warehouse in warehouses:
-            wh_location_ids = [loc['id'] for loc in self.env['stock.location'].search_read(
-                [('id', 'child_of', warehouse.view_location_id.id)],
-                ['id'],
-            )]
+            wh_location_ids = _wh_location_ids(warehouse.view_location_id)
+            if not wh_location_ids:
+                # Ninguna ubicación configurada está en esta bodega.
+                continue
             wh_lines = super()._get_report_lines(
                 product_template_ids, product_ids, wh_location_ids, warehouse.lot_stock_id,
             )

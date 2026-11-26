@@ -6,3 +6,6 @@ from . import res_company
 from . import res_config_settings
 from . import mrp_bom
 from . import sale_order_line_kit_component
+from . import sale_order_invoice_pending
+from . import stock_quant
+from . import stock_move

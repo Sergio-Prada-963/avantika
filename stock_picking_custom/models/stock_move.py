@@ -104,9 +104,10 @@ class StockMove(models.Model):
         string="Disponibilidad por Ubicación",
         compute='_compute_product_location_qty_display',
         help="Lista de 'Ubicación - Cantidad' con las existencias actuales "
-             "del producto de este movimiento, en todas las ubicaciones "
-             "internas donde haya algo (positivo o negativo). La muestra el "
-             "widget product_location_qty_tags como etiquetas.",
+             "del producto de este movimiento, en las ubicaciones internas "
+             "donde haya algo (positivo o negativo); si en Ajustes se "
+             "configuraron ubicaciones, solo esas y sus sububicaciones. La "
+             "muestra el widget product_location_qty_tags como etiquetas.",
     )
 
     @api.depends('product_id.qty_available')
@@ -119,11 +120,17 @@ class StockMove(models.Model):
             if not move.product_id:
                 move.product_location_qty_display = False
                 continue
-            quants = self.env['stock.quant'].search([
+            domain = [
                 ('product_id', '=', move.product_id.id),
                 ('location_id.usage', '=', 'internal'),
                 ('quantity', '!=', 0),
-            ])
+            ]
+            # Si en Ajustes se eligieron ubicaciones, solo se muestran esas
+            # (y sus sububicaciones); vacío = todas las internas.
+            locations = (move.company_id or self.env.company).stock_move_display_location_ids
+            if locations:
+                domain.append(('location_id', 'child_of', locations.ids))
+            quants = self.env['stock.quant'].search(domain)
             uom = move.product_id.uom_id
             parts = [
                 "%s - %s" % (quant.location_id.display_name, uom.round(quant.quantity))

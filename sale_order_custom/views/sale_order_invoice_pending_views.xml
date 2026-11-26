@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+
+    <record id="view_sale_order_invoice_pending_list" model="ir.ui.view">
+        <field name="name">sale.order.invoice.pending.list</field>
+        <field name="model">sale.order</field>
+        <field name="arch" type="xml">
+            <list string="Pendientes por facturar" create="false" js_class="invoice_pending_dashboard_list"
+                  default_order="last_delivery_date asc">
+                <field name="currency_id" column_invisible="1"/>
+                <field name="invoice_pending_indicator" column_invisible="1"/>
+                <field name="invoice_pending_days" string="Días" widget="invoice_pending_days_badge" readonly="1"
+                    decoration-success="invoice_pending_indicator == 'verde'"
+                    decoration-warning="invoice_pending_indicator == 'amarillo'"
+                    decoration-danger="invoice_pending_indicator == 'rojo'"
+                    decoration-muted="invoice_pending_indicator == 'negro'"/>
+                <field name="name" string="Número"/>
+                <field name="create_date" string="Fecha de Creación"/>
+                <field name="partner_id" string="Cliente"/>
+                <field name="user_id" string="Vendedor" widget="many2one_avatar_user"/>
+                <field name="state" string="Estado" widget="badge" decoration-success="state == 'sale'"/>
+                <field name="invoice_status" optional="hide"/>
+                <field name="last_delivery_date" optional="show"/>
+                <field name="amount_total" string="Total" sum="Total"/>
+                <field name="amount_invoiced_posted" sum="Total Facturado"/>
+                <field name="amount_delivered_to_invoice" sum="Pendiente por Facturar"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="view_sale_order_invoice_pending_search" model="ir.ui.view">
+        <field name="name">sale.order.invoice.pending.search</field>
+        <field name="model">sale.order</field>
+        <field name="arch" type="xml">
+            <search string="Pendientes por facturar">
+                <field name="name"/>
+                <field name="partner_id"/>
+                <field name="user_id"/>
+                <field name="order_line" string="Producto" filter_domain="[('order_line.product_id', 'ilike', self)]"/>
+                <separator/>
+                <filter name="invoice_pending_verde" string="Verde"
+                        domain="[('invoice_pending_indicator', '=', 'verde')]"/>
+                <filter name="invoice_pending_amarillo" string="Amarillo"
+                        domain="[('invoice_pending_indicator', '=', 'amarillo')]"/>
+                <filter name="invoice_pending_rojo" string="Rojo"
+                        domain="[('invoice_pending_indicator', '=', 'rojo')]"/>
+                <filter name="invoice_pending_negro" string="Negro"
+                        domain="[('invoice_pending_indicator', '=', 'negro')]"/>
+                <separator/>
+                <filter name="my_orders" string="Mis órdenes" domain="[('user_id', '=', uid)]"/>
+                <group>
+                    <filter name="group_partner" string="Cliente" context="{'group_by': 'partner_id'}"/>
+                    <filter name="group_user" string="Vendedor" context="{'group_by': 'user_id'}"/>
+                    <filter name="group_indicator" string="Indicador" context="{'group_by': 'invoice_pending_indicator'}"/>
+                </group>
+            </search>
+        </field>
+    </record>
+
+    <record id="action_sale_order_invoice_pending" model="ir.actions.act_window">
+        <field name="name">Pendientes por facturar</field>
+        <field name="res_model">sale.order</field>
+        <field name="view_mode">list,form</field>
+        <field name="view_ids" eval="[Command.clear(),
+            Command.create({'view_mode': 'list', 'view_id': ref('view_sale_order_invoice_pending_list')}),
+            Command.create({'view_mode': 'form', 'view_id': ref('sale.view_order_form')})]"/>
+        <field name="search_view_id" ref="view_sale_order_invoice_pending_search"/>
+        <field name="domain">[('state', '=', 'sale'), ('delivered_not_invoiced', '=', True)]</field>
+        <field name="context">{'create': False}</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">No hay órdenes con productos entregados pendientes por facturar</p>
+        </field>
+    </record>
+
+    <menuitem id="menu_sale_order_invoice_pending"
+        name="Pendientes por facturar"
+        parent="sale.sale_order_menu"
+        action="action_sale_order_invoice_pending"
+        groups="sales_team.group_sale_salesman"
+        sequence="25"/>
+
+</odoo>

@@ -1,15 +1,6 @@
 # -*- coding: utf-8 -*-
 from odoo import api, fields, models
 
-ORDER_LINE_TRIGGER_FIELDS = (
-    'order_line',
-)
-# A7
-ORDER_TRIGGER_FIELDS = {
-    'order_line', 'partner_id', 'currency_id', 'pricelist_id', 'city_declaration_id',
-    'fiscal_position_id', 'partner_shipping_id', 'warehouse_id', 'date_order',
-}
-
 
 class SaleOrder(models.Model):
     _name = 'sale.order'
@@ -24,27 +15,22 @@ class SaleOrder(models.Model):
              "sobre todas las líneas y pasa a la factura.",
     )
 
-    @api.onchange(*ORDER_LINE_TRIGGER_FIELDS, 'city_declaration_id', 'fiscal_position_id',
-                  'partner_id', 'partner_shipping_id', 'warehouse_id', 'date_order')
-    def _onchange_sync_uvt_withholding_taxes(self):
-        self._wbt_sync_withholding_taxes()
-
     @api.model_create_multi
     def create(self, vals_list):
-        orders = super().create(vals_list)
+        orders = super(SaleOrder, self.with_context(wbt_doc_op=True)).create(vals_list)
+        orders = orders.with_context(wbt_doc_op=False)
         orders._wbt_sync_withholding_taxes()
         return orders
 
     def write(self, vals):
-        res = super().write(vals)
-        if ORDER_TRIGGER_FIELDS & set(vals):
-            self._wbt_sync_withholding_taxes()
-        return res
+        return self._wbt_write_new_lines(
+            vals, lambda v: super(SaleOrder, self.with_context(wbt_doc_op=True)).write(v))
 
-    def action_confirm(self):
-        # Respaldo final antes de confirmar.
+    def action_update_taxes(self):
+        # Botón "Actualizar impuestos": único recálculo de las líneas existentes.
+        res = super().action_update_taxes()
         self._wbt_sync_withholding_taxes()
-        return super().action_confirm()
+        return res
 
     def _prepare_invoice(self):
         values = super()._prepare_invoice()
@@ -92,11 +78,5 @@ class SaleOrderLine(models.Model):
     def create(self, vals_list):
         lines = super().create(vals_list)
         if lines:
-            lines.order_id._wbt_sync_from_lines(lines)
+            lines.order_id._wbt_sync_new_lines(lines)
         return lines
-
-    def write(self, vals):
-        res = super().write(vals)
-        if self:
-            self.order_id._wbt_sync_from_lines(self, vals)
-        return res

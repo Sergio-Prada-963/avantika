@@ -1,14 +1,5 @@
 # -*- coding: utf-8 -*-
-from odoo import api, fields, models
-
-ORDER_LINE_TRIGGER_FIELDS = (
-    'order_line',
-)
-# A7
-ORDER_TRIGGER_FIELDS = {
-    'order_line', 'partner_id', 'currency_id', 'fiscal_position_id',
-    'picking_type_id', 'wbt_service_city_id', 'date_order',
-}
+from odoo import _, api, fields, models
 
 
 class PurchaseOrder(models.Model):
@@ -22,11 +13,23 @@ class PurchaseOrder(models.Model):
              "servicios usan la ciudad de la bodega que recibe. Los bienes "
              "siempre usan la ciudad de la bodega que recibe.",
     )
+    # Compras no trae de forma nativa el botón "Actualizar impuestos" de ventas.
+    show_update_fpos = fields.Boolean(string="Ha cambiado la posición fiscal", store=False)
 
-    @api.onchange(*ORDER_LINE_TRIGGER_FIELDS, 'fiscal_position_id', 'partner_id',
-                  'picking_type_id', 'wbt_service_city_id', 'date_order', 'currency_id')
-    def _onchange_sync_uvt_withholding_taxes(self):
+    @api.onchange('fiscal_position_id')
+    def _onchange_fpos_id_show_update_fpos(self):
+        if self.order_line and self._origin.fiscal_position_id != self.fiscal_position_id:
+            self.show_update_fpos = True
+
+    def action_update_taxes(self):
+        self.ensure_one()
+        self.order_line.filtered(lambda l: not l.display_type).with_context(wbt_no_tax_log=True)._compute_tax_id()
         self._wbt_sync_withholding_taxes()
+        self.show_update_fpos = False
+        if self.partner_id:
+            self.message_post(body=_(
+                "Se han vuelto a calcular los impuestos de los productos según la posición fiscal %s.",
+                self.fiscal_position_id._get_html_link() if self.fiscal_position_id else ""))
 
     @api.model_create_multi
     def create(self, vals_list):
@@ -37,20 +40,14 @@ class PurchaseOrder(models.Model):
             if vals.get('partner_id') and not vals.get('fiscal_position_id'):
                 partner = self.env['res.partner'].browse(vals['partner_id'])
                 vals['fiscal_position_id'] = self.env['account.fiscal.position']._get_fiscal_position(partner).id
-        orders = super().create(vals_list)
+        orders = super(PurchaseOrder, self.with_context(wbt_doc_op=True)).create(vals_list)
+        orders = orders.with_context(wbt_doc_op=False)
         orders._wbt_sync_withholding_taxes()
         return orders
 
     def write(self, vals):
-        res = super().write(vals)
-        if ORDER_TRIGGER_FIELDS & set(vals):
-            self._wbt_sync_withholding_taxes()
-        return res
-
-    def button_confirm(self):
-        # Respaldo final antes de confirmar.
-        self._wbt_sync_withholding_taxes()
-        return super().button_confirm()
+        return self._wbt_write_new_lines(
+            vals, lambda v: super(PurchaseOrder, self.with_context(wbt_doc_op=True)).write(v))
 
     # ------------------------------------------------------------------
     # Implementación del mixin
@@ -93,11 +90,10 @@ class PurchaseOrderLine(models.Model):
     def create(self, vals_list):
         lines = super().create(vals_list)
         if lines:
-            lines.order_id._wbt_sync_from_lines(lines)
+            lines.order_id._wbt_sync_new_lines(lines)
         return lines
 
     def write(self, vals):
-        res = super().write(vals)
-        if self:
-            self.order_id._wbt_sync_from_lines(self, vals)
-        return res
+        tracked = self.filtered(lambda l: not l.display_type and l.order_id.state != 'cancel')
+        return self.env['wbt.withholding.mixin']._wbt_write_logging_taxes(
+            tracked, 'order_id', vals, super().write)

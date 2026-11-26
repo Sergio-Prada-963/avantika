@@ -14,3 +14,10 @@ class ResConfigSettings(models.TransientModel):
     aiu_utilidades_product_id = fields.Many2one(
         related="company_id.aiu_utilidades_product_id",
         string="Producto de Utilidades (AIU)", readonly=False)
+
+    sale_invoice_indicador_verde = fields.Integer(
+        related="company_id.sale_invoice_indicador_verde", readonly=False)
+    sale_invoice_indicador_amarillo = fields.Integer(
+        related="company_id.sale_invoice_indicador_amarillo", readonly=False)
+    sale_invoice_indicador_rojo = fields.Integer(
+        related="company_id.sale_invoice_indicador_rojo", readonly=False)

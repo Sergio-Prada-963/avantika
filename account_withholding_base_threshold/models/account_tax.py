@@ -53,6 +53,13 @@ class AccountTax(models.Model):
         'product.category', 'account_tax_wbt_excl_categ_rel', 'tax_id', 'categ_id',
         string='Excluir categorías',
         help="La retención no cae en líneas de estas categorías (ni sus hijas).")
+    wbt_account_ids = fields.Many2many(
+        'account.account', 'account_tax_wbt_account_rel', 'tax_id', 'account_id',
+        string='Solo cuentas contables',
+        help="Si tiene valor, en las facturas la retención solo cae en las "
+             "líneas cuya cuenta contable esté en esta lista (con las demás "
+             "condiciones). En cotizaciones y órdenes de compra este filtro no "
+             "se tiene en cuenta. Vacío: no se tiene en cuenta en ningún lado.")
     wbt_required_tax_ids = fields.Many2many(
         'account.tax', 'account_tax_wbt_required_rel', 'tax_id', 'required_tax_id',
         string='Requiere IVA',
@@ -90,10 +97,11 @@ class AccountTax(models.Model):
             *self._check_company_domain(company),
             ('type_tax_use', '=', type_tax_use),
             ('original_tax_ids', '=', False),
-            '|', '|',
+            '|', '|', '|',
             ('uvt_base', '=', True),
             ('is_reteica', '=', True),
             ('fiscal_position_ids', '!=', False),
+            ('wbt_account_ids', '!=', False),
         ]
 
     def _wbt_applies_to_fpos(self, fpos):
@@ -114,16 +122,27 @@ class AccountTax(models.Model):
         ancestor_ids.add(categ._origin.id)
         return bool(ancestor_ids & set(categs._origin.ids))
 
-    def _wbt_line_in_scope(self, product, line_taxes, no_product_mode):
+    def _wbt_line_in_scope(self, product, line_taxes, no_product_mode, account=None):
         """A2: ¿la retención cae en esta línea?
 
         :param product: product.product de la línea (puede estar vacío)
         :param line_taxes: impuestos de la línea que NO gestiona el módulo (IVA)
         :param no_product_mode: 'goods' | 'service' | 'exclude'
+        :param account: account.account de la línea en facturas; None en
+            ventas/compras, donde el filtro de cuentas no se tiene en cuenta
         """
         self.ensure_one()
+        check_accounts = bool(self.wbt_account_ids) and account is not None
+        account_match = bool(
+            check_accounts and account and account._origin in self.wbt_account_ids._origin)
+        if check_accounts and not account_match:
+            return False
         if product:
             kind = 'service' if product.type == 'service' else 'goods'
+        elif account_match:
+            # La cuenta se configuró explícitamente en el impuesto: la línea
+            # sin producto entra aunque la compañía excluya esas líneas.
+            kind = no_product_mode if no_product_mode in ('goods', 'service') else False
         else:
             if no_product_mode == 'exclude':
                 return False

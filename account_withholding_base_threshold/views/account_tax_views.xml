@@ -28,6 +28,7 @@
                     <group>
                         <field name="wbt_categ_ids" widget="many2many_tags" options="{'no_create': True}"/>
                         <field name="wbt_exclude_categ_ids" widget="many2many_tags" options="{'no_create': True}"/>
+                        <field name="wbt_account_ids" widget="many2many_tags" options="{'no_create': True}"/>
                     </group>
                 </group>
             </xpath>

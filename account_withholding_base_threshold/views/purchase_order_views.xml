@@ -6,6 +6,15 @@
         <field name="inherit_id" ref="purchase.purchase_order_form"/>
         <field name="arch" type="xml">
             <field name="fiscal_position_id" position="after">
+                <field name="show_update_fpos" invisible="1"/>
+                <button string="Actualizar impuestos"
+                        name="action_update_taxes"
+                        type="object"
+                        help="Recalcula todos los impuestos según la posición fiscal actual"
+                        class="btn-link mb-1 px-0"
+                        icon="fa-refresh"
+                        confirm="Esto recalculará todos los impuestos según la posición fiscal seleccionada."
+                        invisible="not show_update_fpos or state in ['cancel', 'purchase', 'done']"/>
                 <field name="wbt_service_city_id"
                        readonly="state == 'cancel' or locked"
                        options="{'no_create': True}"

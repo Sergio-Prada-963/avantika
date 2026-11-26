@@ -378,21 +378,41 @@ class SaleOrderLine(models.Model):
         }
 
     @api.model
-    def action_view_kit_stock(self, product_id):
-        product = self.env['product.product'].browse(product_id)
-        bom = self._get_kit_bom_for_product(product)
-        component_products = bom.bom_line_ids.product_id
+    def _get_stock_quant_action(self, name, products):
+        """Acción de existencias por ubicación limitada a las ubicaciones
+        configuradas en Compras > Ajustes (todas las internas si no hay)."""
         return {
             'type': 'ir.actions.act_window',
-            'name': _("Existencias de los Componentes del Kit"),
+            'name': name,
             'res_model': 'stock.quant',
             'view_mode': 'list',
             'views': [(False, 'list')],
             'domain': [
-                ('product_id', 'in', component_products.ids),
+                ('product_id', 'in', products.ids),
                 ('location_id.usage', '=', 'internal'),
-            ],
+            ] + self.env.companies._get_demand_location_domain(),
         }
+
+    @api.model
+    def action_view_product_stock(self, product_id):
+        product = self.env['product.product'].browse(product_id)
+        return self._get_stock_quant_action(_("Existencias por Ubicación"), product)
+
+    @api.model
+    def action_view_kit_stock(self, product_id):
+        product = self.env['product.product'].browse(product_id)
+        bom = self._get_kit_bom_for_product(product)
+        return self._get_stock_quant_action(
+            _("Existencias de los Componentes del Kit"), bom.bom_line_ids.product_id,
+        )
+
+    def _read_qties(self, date, wh):
+        # Pronóstico/disponible del widget en cotizaciones: solo las
+        # ubicaciones configuradas (dentro de la bodega de la línea).
+        locations = self.env['stock.warehouse'].browse(wh).company_id.demand_location_ids
+        if locations:
+            self = self.with_context(location=locations.ids)
+        return super()._read_qties(date, wh)
 
     def action_open_add_kit_wizard(self):
         order_id = self.env.context.get('order_id')

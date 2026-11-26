@@ -185,6 +185,9 @@ class TestWithholdingBaseThreshold(AccountTestInvoicingCommon):
         bill = self._bill(self.v_pjrc, [self._line(self.p_goods, 1000000)])
         self.assertIn(self.rf25_c, bill.invoice_line_ids.tax_ids)
         bill.fiscal_position_id = self.fp_pnnr
+        # Sin el botón no se recalcula
+        self.assertIn(self.rf25_c, bill.invoice_line_ids.tax_ids)
+        bill.action_update_fpos_values()
         self.assertNotIn(self.rf25_c, bill.invoice_line_ids.tax_ids)
         self.assertIn(self.rf35_c, bill.invoice_line_ids.tax_ids)
 
@@ -218,7 +221,7 @@ class TestWithholdingBaseThreshold(AccountTestInvoicingCommon):
         bill = self._bill(self.v_pjrc, [{'name': 'Gasto', 'quantity': 1, 'price_unit': 1000000}])
         self.assertFalse(self._wbt(bill.invoice_line_ids))
         self.company_data['company'].wbt_no_product_mode = 'service'
-        bill.invoice_line_ids.price_unit = 1000001
+        bill.action_update_fpos_values()
         self.assertIn(self.rf4_c, bill.invoice_line_ids.tax_ids)
 
     def test_l6_sections_and_notes_untouched(self):
@@ -230,6 +233,33 @@ class TestWithholdingBaseThreshold(AccountTestInvoicingCommon):
         for line in bill.invoice_line_ids.filtered(lambda l: l.display_type != 'product'):
             self.assertFalse(line.tax_ids)
         self.assertIn(self.rf25_c, bill.invoice_line_ids.filtered(lambda l: l.display_type == 'product').tax_ids)
+
+    def test_l7_tax_by_account(self):
+        Account = self.env['account.account']
+        acc_target = Account.create({'name': 'Gasto WBT objetivo', 'code': '519595', 'account_type': 'expense'})
+        acc_other = Account.create({'name': 'Gasto WBT otro', 'code': '519596', 'account_type': 'expense'})
+        by_account = self.env['account.tax'].create({
+            'name': 'Retención por cuenta', 'amount': -1, 'amount_type': 'percent',
+            'type_tax_use': 'purchase', 'company_id': self.company_data['company'].id,
+            'wbt_account_ids': [Command.set(acc_target.ids)],
+        })
+        bill = self._bill(self.v_pjrc, [
+            self._line(self.p_goods, 1000, account_id=acc_target.id),
+            self._line(self.p_goods, 1000, account_id=acc_other.id),
+            {'name': 'Sin producto', 'quantity': 1, 'price_unit': 1000, 'account_id': acc_target.id},
+        ])
+        target, other, no_product = bill.invoice_line_ids
+        self.assertIn(by_account, target.tax_ids)
+        self.assertNotIn(by_account, other.tax_ids)
+        self.assertIn(by_account, no_product.tax_ids)
+        # Cambiar la cuenta de una línea existente no recalcula sola
+        other.account_id = acc_target
+        self.assertNotIn(by_account, other.tax_ids)
+        bill._wbt_sync_withholding_taxes()
+        self.assertIn(by_account, other.tax_ids)
+        # En órdenes de compra el filtro de cuentas no se tiene en cuenta
+        po = self._po(self.v_pjrc, self.wh_baq, [(self.p_goods, 1000)])
+        self.assertIn(by_account, po.order_line.tax_ids)
 
     # ------------------------------------------------------------------
     # Base UVT (A3, A5)
@@ -268,6 +298,8 @@ class TestWithholdingBaseThreshold(AccountTestInvoicingCommon):
         # 1.000.000 EUR = 500.000 en moneda compañía < 523.740
         self.assertNotIn(self.rf25_c, bill.invoice_line_ids.tax_ids)
         bill.invoice_line_ids.price_unit = 1200000  # = 600.000
+        self.assertNotIn(self.rf25_c, bill.invoice_line_ids.tax_ids)
+        bill.action_update_fpos_values()
         self.assertIn(self.rf25_c, bill.invoice_line_ids.tax_ids)
 
     def test_u9_uvt_zero_module_inactive(self):
@@ -311,6 +343,7 @@ class TestWithholdingBaseThreshold(AccountTestInvoicingCommon):
     def test_i8_forced_city(self):
         so = self._so(self.c_pjrc, [(self.p_goods, 1000000)])
         so.city_declaration_id = self.med
+        so.action_update_taxes()
         self.assertIn(self.ica_v_med, so.order_line.tax_ids)
         self.assertNotIn(self.ica_v_baq, so.order_line.tax_ids)
 
@@ -318,6 +351,7 @@ class TestWithholdingBaseThreshold(AccountTestInvoicingCommon):
         inv = self._bill(self.c_pjrc, [self._line(self.p_goods, 1000000)], move_type='out_invoice')
         self.assertFalse(inv.invoice_line_ids.tax_ids & (self.ica_v_baq | self.ica_v_med))
         inv.city_declaration_id = self.baq
+        inv.action_update_fpos_values()
         self.assertIn(self.ica_v_baq, inv.invoice_line_ids.tax_ids)
 
     # ------------------------------------------------------------------
@@ -336,12 +370,83 @@ class TestWithholdingBaseThreshold(AccountTestInvoicingCommon):
         self.assertIn(self.ica_c_baq, po.order_line.tax_ids)
         self.assertNotIn(self.ica_c_bog, po.order_line.tax_ids)
         po.picking_type_id = self.wh_bog.in_type_id
+        po.action_update_taxes()
         self.assertIn(self.ica_c_bog, po.order_line.tax_ids)
         self.assertNotIn(self.ica_c_baq, po.order_line.tax_ids)
 
     def test_ic_vendor_without_rates(self):
         po = self._po(self.v_pnnr, self.wh_baq, [(self.p_goods, 1000000)])
         self.assertFalse(po.order_line.tax_ids & (self.ica_c_baq | self.ica_c_bog))
+
+    # ------------------------------------------------------------------
+    # Solo al crear la línea y con el botón de actualizar impuestos
+    # ------------------------------------------------------------------
+    def test_m1_manual_removal_kept_until_button(self):
+        bill = self._bill(self.v_pjrc, [self._line(self.p_goods, 1000000)])
+        line = bill.invoice_line_ids
+        self.assertIn(self.rf25_c, line.tax_ids)
+        line.tax_ids -= self.rf25_c
+        line.price_unit = 2000000
+        bill.write({'fiscal_position_id': self.fp_gc.id})
+        self.assertNotIn(self.rf25_c, line.tax_ids)
+        bill.action_update_fpos_values()
+        self.assertIn(self.rf25_c, line.tax_ids)
+
+    def test_m2_manual_add_kept(self):
+        bill = self._bill(self.v_pjrc, [self._line(self.p_goods, 1000000)])
+        line = bill.invoice_line_ids
+        line.tax_ids |= self.rf35_c
+        line.quantity = 3
+        self.assertIn(self.rf35_c, line.tax_ids)
+        bill.action_post()
+        self.assertIn(self.rf35_c, line.tax_ids)
+
+    def test_m5_manual_tax_change_logged_in_chatter(self):
+        bill = self._bill(self.v_pjrc, [self._line(self.p_goods, 1000000)])
+        line = bill.invoice_line_ids
+        line.tax_ids = line.tax_ids - self.rf25_c | self.rf35_c
+        body = bill.message_ids[:1].body
+        self.assertIn('Impuestos modificados manualmente', body)
+        self.assertIn(self.rf35_c.name, body)
+        self.assertIn(self.rf25_c.name, body)
+        bill.action_update_fpos_values()
+        manual_logs = bill.message_ids.filtered(lambda m: 'modificados manualmente' in (m.body or ''))
+        self.assertEqual(len(manual_logs), 1)
+
+    def test_m6_manual_tax_change_logged_in_purchase_chatter(self):
+        po = self._po(self.v_pjrc, self.wh_baq, [(self.p_goods, 1000000)])
+        line = po.order_line
+        self.assertIn(self.rf25_c, line.tax_ids)
+        line.tax_ids -= self.rf25_c
+        body = po.message_ids[:1].body
+        self.assertIn('Impuestos modificados manualmente', body)
+        self.assertIn(self.rf25_c.name, body)
+        po.action_update_taxes()
+        manual_logs = po.message_ids.filtered(lambda m: 'modificados manualmente' in (m.body or ''))
+        self.assertEqual(len(manual_logs), 1)
+
+    def test_m3_new_line_computed_existing_untouched(self):
+        bill = self._bill(self.v_pjrc, [self._line(self.p_goods, 1000000)])
+        first = bill.invoice_line_ids
+        first.tax_ids -= self.rf25_c
+        bill.write({'invoice_line_ids': [Command.create(self._line(self.p_goods, 1000000))]})
+        second = bill.invoice_line_ids - first
+        self.assertIn(self.rf25_c, second.tax_ids)
+        self.assertNotIn(self.rf25_c, first.tax_ids)
+
+    def test_m4_order_manual_change_kept_and_button(self):
+        so = self._so(self.c_pjrc, [(self.p_goods, 1000000)])
+        line = so.order_line
+        line.tax_ids -= self.rf25_v
+        line.price_unit = 2000000
+        so.action_confirm()
+        self.assertNotIn(self.rf25_v, line.tax_ids)
+        po = self._po(self.v_pjrc, self.wh_baq, [(self.p_goods, 1000000)])
+        po.order_line.tax_ids -= self.rf25_c
+        po.order_line.product_qty = 2
+        self.assertNotIn(self.rf25_c, po.order_line.tax_ids)
+        po.action_update_taxes()
+        self.assertIn(self.rf25_c, po.order_line.tax_ids)
 
     # ------------------------------------------------------------------
     # Flujos (A7, A8, A9)
@@ -357,6 +462,7 @@ class TestWithholdingBaseThreshold(AccountTestInvoicingCommon):
     def test_f5_change_partner_draft(self):
         bill = self._bill(self.v_pjrc, [self._line(self.p_goods, 1000000)])
         bill.write({'partner_id': self.v_pnnr.id, 'fiscal_position_id': self.fp_pnnr.id})
+        bill.action_update_fpos_values()
         self.assertIn(self.rf35_c, bill.invoice_line_ids.tax_ids)
         self.assertNotIn(self.rf25_c, bill.invoice_line_ids.tax_ids)
 

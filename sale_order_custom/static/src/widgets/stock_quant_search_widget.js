@@ -2,7 +2,6 @@ import { registry } from "@web/core/registry";
 import { useService } from "@web/core/utils/hooks";
 import { Component } from "@odoo/owl";
 import { standardWidgetProps } from "@web/views/widgets/standard_widget_props";
-import { _t } from "@web/core/l10n/translation";
 
 export class StockQuantSearchWidget extends Component {
     static template = "sale_order_custom.StockQuantSearchWidget";
@@ -31,26 +30,14 @@ export class StockQuantSearchWidget extends Component {
         if (!product) {
             return;
         }
-        if (this.isKit) {
-            const action = await this.orm.call(
-                "sale.order.line",
-                "action_view_kit_stock",
-                [product.id]
-            );
-            await this.actionService.doAction(action);
-            return;
-        }
-        await this.actionService.doAction({
-            type: "ir.actions.act_window",
-            name: _t("Existencias por Ubicación"),
-            res_model: "stock.quant",
-            view_mode: "list",
-            views: [[false, "list"]],
-            domain: [
-                ["product_id", "=", product.id],
-                ["location_id.usage", "=", "internal"],
-            ],
-        });
+        // El dominio (ubicaciones configuradas en Compras > Ajustes) lo arma
+        // el servidor.
+        const action = await this.orm.call(
+            "sale.order.line",
+            this.isKit ? "action_view_kit_stock" : "action_view_product_stock",
+            [product.id]
+        );
+        await this.actionService.doAction(action);
     }
 
     async openSupplierInfo(ev) {

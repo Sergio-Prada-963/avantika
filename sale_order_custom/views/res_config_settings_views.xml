@@ -25,6 +25,26 @@
                     </div>
                 </setting>
             </xpath>
+            <xpath expr="//block[@name='invoicing_setting_container']" position="inside">
+                <setting id="invoice_pending_indicator_setting" string="Indicador de Pendientes por Facturar"
+                    help="Días transcurridos desde la última entrega que determinan el color del indicador en Órdenes > Pendientes por facturar">
+                    <div class="content-group">
+                        <div class="row mt8">
+                            <label for="sale_invoice_indicador_verde" class="col-lg-4 o_light_label" string="Verde hasta (días)"/>
+                            <field name="sale_invoice_indicador_verde"/>
+                        </div>
+                        <div class="row mt8">
+                            <label for="sale_invoice_indicador_amarillo" class="col-lg-4 o_light_label" string="Amarillo hasta (días)"/>
+                            <field name="sale_invoice_indicador_amarillo"/>
+                        </div>
+                        <div class="row mt8">
+                            <label for="sale_invoice_indicador_rojo" class="col-lg-4 o_light_label" string="Rojo hasta (días)"/>
+                            <field name="sale_invoice_indicador_rojo"/>
+                        </div>
+                        <div class="text-muted mt8">Más días que "Rojo" se muestra en negro.</div>
+                    </div>
+                </setting>
+            </xpath>
         </field>
     </record>
 
