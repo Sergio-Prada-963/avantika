@@ -27,10 +27,21 @@
                 <field name="product_uom_qty"/>
                 <field name="quantity"/>
                 <field name="state"
+                    string="Estado Reserva"
                     widget="badge"
                     decoration-info="state in ('draft', 'waiting')"
                     decoration-warning="state == 'confirmed'"
                     decoration-success="state in ('assigned', 'partially_available')"/>
+                <field name="availability_status" widget="badge"
+                    decoration-success="availability_status == 'disponible'"
+                    decoration-warning="availability_status == 'parcial'"
+                    decoration-danger="availability_status == 'no_disponible'"/>
+                <field name="purchase_order_ids" widget="many2many_tags" optional="show"/>
+                <field name="purchase_order_state" widget="badge" optional="show"
+                    decoration-info="purchase_order_state in ('draft', 'sent')"
+                    decoration-warning="purchase_order_state == 'to approve'"
+                    decoration-success="purchase_order_state == 'purchase'"
+                    decoration-danger="purchase_order_state == 'cancel'"/>
                 <field name="product_location_qty_display" column_invisible="1"/>
                 <widget name="product_location_qty_tags"/>
             </list>

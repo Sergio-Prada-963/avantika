@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 {
     'name': 'TRM Automática en Ventas, Compras y Facturas',
-    'version': '19.0.1.0.0',
+    'version': '19.0.1.1.0',
     'category': 'Accounting/Accounting',
     'summary': 'Campo TRM automático (moneda de la compañía por 1 unidad de la moneda del documento).',
     'description': """
@@ -32,8 +32,6 @@ factura, o de contabilización si la primera no está definida, en facturas).
     ],
     'data': [
         'views/sale_order_views.xml',
-        'views/purchase_order_views.xml',
-        'views/account_move_views.xml',
     ],
     'installable': True,
     'application': False,

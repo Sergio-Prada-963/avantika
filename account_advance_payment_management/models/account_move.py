@@ -145,28 +145,44 @@ class AccountMove(models.Model):
         invoice_lines = invoice_lines.filtered(lambda l: l.account_id == counterpart_account)
 
         is_customer_side = self.move_type in INVOICE_SIDE_MOVE_TYPES
-        journal = (
-            self.company_id.apm_advance_journal_customer_id if is_customer_side
-            else self.company_id.apm_advance_journal_supplier_id
-        )
-        if not journal:
-            raise UserError(_(
-                "Please configure the Advance Journal (Customers/Vendors) in "
-                "Accounting Settings before applying an advance payment."
-            ))
+        journal = self.company_id._apm_get_legalization_journal(is_customer_side)
+        date = fields.Date.context_today(self)
 
-        advance_amount = abs(advance_line.amount_residual)
-        invoice_amount = sum(abs(l.amount_residual) for l in invoice_lines)
-        amount = min(advance_amount, invoice_amount)
-        if self.company_currency_id.is_zero(amount):
-            return False
+        # Cada lado del asiento va en la moneda de la línea que concilia
+        # (anticipo / factura). Así la conciliación se hace en esa moneda y
+        # Odoo registra la diferencia en cambio cuando la tasa del anticipo
+        # no es la de la factura.
+        company_currency = self.company_currency_id
+        advance_currency = advance_line.currency_id or company_currency
+        invoice_currency = invoice_lines[0].currency_id or company_currency
+        advance_residual = abs(advance_line.amount_residual)
+        advance_residual_currency = abs(advance_line.amount_residual_currency)
+        invoice_residual = sum(abs(l.amount_residual) for l in invoice_lines)
+        invoice_residual_currency = sum(abs(l.amount_residual_currency) for l in invoice_lines)
 
+        if advance_currency == invoice_currency:
+            advance_amount_currency = invoice_amount_currency = min(
+                advance_residual_currency, invoice_residual_currency)
+            if advance_currency.is_zero(advance_amount_currency):
+                return False
+            amount = advance_currency._convert(
+                advance_amount_currency, company_currency, self.company_id, date)
+        else:
+            amount = min(advance_residual, invoice_residual)
+            if company_currency.is_zero(amount):
+                return False
+            advance_amount_currency = advance_currency.round(
+                advance_residual_currency * amount / advance_residual)
+            invoice_amount_currency = invoice_currency.round(
+                invoice_residual_currency * amount / invoice_residual)
+
+        sign = 1 if is_customer_side else -1
         partner = advance_line.partner_id
 
         legalization_move = self.env['account.move'].create({
             'move_type': 'entry',
             'journal_id': journal.id,
-            'date': fields.Date.context_today(self),
+            'date': date,
             'partner_id': partner.id,
             'ref': _("Legalización de anticipo %(advance)s en %(invoice)s",
                      advance=advance_line.move_id.name, invoice=self.name),
@@ -176,15 +192,17 @@ class AccountMove(models.Model):
                     'name': _("Legalización de anticipo"),
                     'account_id': advance_line.account_id.id,
                     'partner_id': partner.id,
-                    'debit': amount if is_customer_side else 0.0,
-                    'credit': 0.0 if is_customer_side else amount,
+                    'currency_id': advance_currency.id,
+                    'amount_currency': sign * advance_amount_currency,
+                    'balance': sign * amount,
                 }),
                 (0, 0, {
                     'name': _("Legalización de anticipo"),
                     'account_id': counterpart_account.id,
                     'partner_id': partner.id,
-                    'debit': 0.0 if is_customer_side else amount,
-                    'credit': amount if is_customer_side else 0.0,
+                    'currency_id': invoice_currency.id,
+                    'amount_currency': -sign * invoice_amount_currency,
+                    'balance': -sign * amount,
                 }),
             ],
         })

@@ -57,4 +57,14 @@
     <menuitem action="action_account_payment_apm_vendor" id="menu_account_payment_apm_vendor"
               parent="account.menu_finance_payables" sequence="21" groups="account.group_account_user"/>
 
+    <record id="action_server_apm_mark_as_advance" model="ir.actions.server">
+        <field name="name">Marcar como anticipo</field>
+        <field name="model_id" ref="account.model_account_payment"/>
+        <field name="binding_model_id" ref="account.model_account_payment"/>
+        <field name="binding_view_types">list,form</field>
+        <field name="group_ids" eval="[(4, ref('account.group_account_manager'))]"/>
+        <field name="state">code</field>
+        <field name="code">action = records.action_apm_mark_as_advance()</field>
+    </record>
+
 </odoo>

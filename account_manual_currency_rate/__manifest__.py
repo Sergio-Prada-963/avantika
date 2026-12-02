@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 {
     'name': 'Tasa de Cambio Manual por Documento',
-    'version': '19.0.3.0.0',
+    'version': '19.0.4.0.0',
     'category': 'Accounting/Accounting',
     'summary': 'Duplica el patrón nativo de TRM manual de Contabilidad en pagos, '
                'ventas y compras.',

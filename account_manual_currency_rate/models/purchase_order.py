@@ -1,23 +1,109 @@
 # -*- coding: utf-8 -*-
 from odoo import _, api, fields, models
-from odoo.exceptions import ValidationError
+from odoo.exceptions import UserError, ValidationError
+
+from .res_currency import TRM_DIGITS, UNITS_HELP, rate_to_trm, trm_to_rate, trm_was_edited
 
 
 class PurchaseOrder(models.Model):
     _inherit = 'purchase.order'
 
     # Native currency_rate is a plain compute field (no readonly=False), so
-    # it is not editable by the user. Unlock it, duplicating the same
-    # editable-rate pattern account.move uses for invoice_currency_rate.
+    # it is not editable by the user. Unlock it; the user edits it through
+    # the TRM field (pesos per 1 foreign unit), which stores the inverse.
     currency_rate = fields.Float(readonly=False)
-
+    currency_rate_is_manual = fields.Boolean(
+        copy=False,
+        help="La TRM la digitó el usuario: no se recalcula al cambiar la fecha "
+             "de la orden.")
+    currency_trm_units = fields.Float(
+        string="Unidades TRM",
+        digits=TRM_DIGITS,
+        default=1.0,
+        help=UNITS_HELP,
+    )
+    currency_trm = fields.Float(
+        string="TRM",
+        digits=TRM_DIGITS,
+        compute='_compute_currency_trm',
+        inverse='_inverse_currency_trm',
+        help="Pesos por 1 unidad de la moneda de la orden. Pasa a la factura "
+             "creada desde la orden. Se puede cambiar mientras la orden no "
+             "tenga facturas publicadas.",
+    )
     expected_currency_rate = fields.Float(
         compute='_compute_expected_currency_rate',
         digits=0,
         help="Currency rate coming from the currency rate table for the order "
-             "date. Shown for comparison with the (possibly manually edited) "
-             "Currency Rate above.",
+             "date (used by the 'Tomar tasa del día' button).",
     )
+    currency_rate_locked = fields.Boolean(compute='_compute_currency_rate_locked')
+    currency_rate_warning = fields.Char(compute='_compute_currency_rate_warning')
+
+    def _compute_currency_rate(self):
+        # Native recompute (currency, date) must not overwrite a TRM typed by
+        # the user.
+        manual_orders = self.filtered('currency_rate_is_manual')
+        preserved = {order.id: order.currency_rate for order in manual_orders}
+        super()._compute_currency_rate()
+        for order in manual_orders:
+            order.currency_rate = preserved[order.id]
+
+    @api.depends('currency_rate', 'currency_trm_units')
+    def _compute_currency_trm(self):
+        for order in self:
+            order.currency_trm = rate_to_trm(order.currency_rate, order.currency_trm_units)
+
+    def _inverse_currency_trm(self):
+        for order in self:
+            order.currency_rate = trm_to_rate(order.currency_trm, order.currency_trm_units)
+            order.currency_rate_is_manual = True
+
+    @api.depends('state', 'invoice_ids.state')
+    def _compute_currency_rate_locked(self):
+        for order in self:
+            order.currency_rate_locked = order.state == 'cancel' or any(
+                move.state == 'posted' for move in order.invoice_ids)
+
+    @api.depends('currency_id', 'company_id', 'date_order')
+    def _compute_currency_rate_warning(self):
+        for order in self:
+            date = (order.date_order or fields.Datetime.now()).date()
+            order.currency_rate_warning = order.currency_id._get_stale_rate_warning(order.company_id, date)
+
+    @api.onchange('currency_trm')
+    def _onchange_currency_trm(self):
+        for order in self:
+            if trm_was_edited(order.currency_trm, order.currency_rate, order.currency_trm_units):
+                order.currency_rate = trm_to_rate(order.currency_trm, order.currency_trm_units)
+                order.currency_rate_is_manual = True
+
+    @api.onchange('currency_id')
+    def _onchange_currency_id_reset_manual_rate(self):
+        for order in self:
+            order.currency_rate_is_manual = False
+            order.currency_rate = order.expected_currency_rate
+
+    def write(self, vals):
+        if 'currency_rate' in vals:
+            locked = self.filtered(lambda o: o.currency_rate_locked and o.currency_rate != vals['currency_rate'])
+            if locked:
+                raise UserError(_(
+                    "No se puede cambiar la TRM de %s: la orden ya tiene facturas "
+                    "publicadas o está cancelada.", ', '.join(locked.mapped('name'))))
+        res = super().write(vals)
+        if 'currency_rate' in vals:
+            # Las facturas en borrador creadas desde la orden toman la nueva TRM.
+            for order in self:
+                drafts = order.invoice_ids.filtered(
+                    lambda m: m.state == 'draft' and m.currency_id == order.currency_id)
+                if drafts and order.currency_id != order.company_id.currency_id:
+                    drafts.write({
+                        'invoice_currency_rate': order.currency_rate,
+                        'invoice_currency_rate_is_manual': True,
+                        'currency_trm_units': order.currency_trm_units,
+                    })
+        return res
 
     @api.depends('currency_id', 'date_order', 'company_id')
     def _compute_expected_currency_rate(self):
@@ -44,7 +130,9 @@ class PurchaseOrder(models.Model):
                 raise ValidationError(_("The currency rate must be strictly positive."))
 
     def refresh_currency_rate(self):
+        """Botón 'Tomar tasa del día'."""
         for order in self:
+            order.currency_rate_is_manual = False
             order.currency_rate = order.expected_currency_rate
 
     # Purchase has no pricelist-driven "Update Prices" button like sale.order
@@ -108,4 +196,6 @@ class PurchaseOrder(models.Model):
         invoice_vals = super()._prepare_invoice()
         if self.currency_id != self.company_id.currency_id:
             invoice_vals['invoice_currency_rate'] = self.currency_rate
+            invoice_vals['invoice_currency_rate_is_manual'] = True
+            invoice_vals['currency_trm_units'] = self.currency_trm_units
         return invoice_vals

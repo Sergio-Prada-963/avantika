@@ -8,7 +8,7 @@
         <field name="arch" type="xml">
             <xpath expr="//block[@id='invoicing_settings']" position="inside">
                 <setting id="apm_advance_payment_setting" string="Gestión de Anticipos"
-                         help="Configura las cuentas y el diario usados para anticipos sin factura previa">
+                         help="Configura las cuentas y los diarios usados para anticipos sin factura previa">
                     <div class="content-group">
                         <div class="row mt16">
                             <label for="apm_advance_receivable_account_id"
@@ -24,15 +24,32 @@
                         </div>
                         <div class="row mt8">
                             <label for="apm_advance_journal_customer_id"
-                                   string="Diario de Anticipos de Clientes"
+                                   string="Banco por defecto (clientes)"
                                    class="col-lg-4 o_light_label"/>
                             <field name="apm_advance_journal_customer_id"/>
                         </div>
                         <div class="row mt8">
                             <label for="apm_advance_journal_supplier_id"
-                                   string="Diario de Anticipos a Proveedores"
+                                   string="Banco por defecto (proveedores)"
                                    class="col-lg-4 o_light_label"/>
                             <field name="apm_advance_journal_supplier_id"/>
+                        </div>
+                        <div class="row mt8">
+                            <label for="apm_legalization_journal_customer_id"
+                                   string="Diario de legalización (clientes)"
+                                   class="col-lg-4 o_light_label"/>
+                            <field name="apm_legalization_journal_customer_id"/>
+                        </div>
+                        <div class="row mt8">
+                            <label for="apm_legalization_journal_supplier_id"
+                                   string="Diario de legalización (proveedores)"
+                                   class="col-lg-4 o_light_label"/>
+                            <field name="apm_legalization_journal_supplier_id"/>
+                        </div>
+                        <div class="text-muted mt8">
+                            El banco por defecto solo se propone al crear el anticipo
+                            desde el menú; el usuario puede registrarlo en cualquier banco.
+                            Sin diario de legalización se usa el de operaciones varias.
                         </div>
                     </div>
                 </setting>

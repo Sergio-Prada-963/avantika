@@ -8,6 +8,29 @@
             <field name="invoice_currency_rate" position="after">
                 <field name="invoice_currency_rate_is_manual" invisible="1"/>
             </field>
+            <!-- La tasa nativa (moneda extranjera por 1 peso) se reemplaza por la TRM en pesos. -->
+            <xpath expr="//div[@name='currency_conversion_div']" position="attributes">
+                <attribute name="class">d-none</attribute>
+            </xpath>
+            <xpath expr="//div[@name='currency_conversion_div']" position="after">
+                <div class="d-flex flex-wrap gap-1 align-items-baseline"
+                     invisible="currency_id == company_currency_id">
+                    <span class="text-muted">TRM</span>
+                    <field name="currency_trm" readonly="state != 'draft'" style="max-width: 16ch;"/>
+                    <field name="company_currency_id" readonly="1" options="{'no_open': True}" class="w-auto text-muted"/>
+                    <span class="text-muted">por</span>
+                            <field name="currency_trm_units" readonly="state != 'draft'" class="oe_inline" style="max-width: 10ch;"/>
+                    <field name="currency_id" readonly="1" options="{'no_open': True}" class="w-auto text-muted"/>
+                    <button type="object" name="refresh_invoice_currency_rate" icon="fa-refresh"
+                            string="Tomar tasa del día"
+                            title="Reemplaza la TRM por la tasa del sistema para la fecha de la factura"
+                            class="btn btn-link p-0"
+                            invisible="state != 'draft' or invoice_currency_rate == expected_currency_rate"/>
+                </div>
+                <div class="text-warning small" invisible="not currency_rate_warning or state != 'draft'">
+                    <field name="currency_rate_warning" nolabel="1"/>
+                </div>
+            </xpath>
         </field>
     </record>
 </odoo>

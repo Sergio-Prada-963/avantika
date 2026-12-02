@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_account_payment_form_dynamic_withholding" model="ir.ui.view">
+        <field name="name">account.payment.form.dynamic.withholding</field>
+        <field name="model">account.payment</field>
+        <field name="inherit_id" ref="account.view_account_payment_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//sheet" position="before">
+                <field name="has_dynamic_lines" invisible="1"/>
+                <div class="alert alert-info mb-2" role="alert"
+                     invisible="state != 'draft' or has_dynamic_lines">
+                    Si el tercero practicó retenciones (ReteFuente, ReteICA, ReteIVA, estampillas), no registre
+                    el pago desde aquí: ábralo desde la factura con el botón <b>Pagar</b> (o seleccione varias
+                    facturas en la lista y use <b>Registrar pago</b>) para agregar las retenciones en la tabla
+                    "Facturas Incluidas". Desde este formulario no se pueden agregar y la factura quedaría con saldo.
+                </div>
+            </xpath>
+        </field>
+    </record>
+</odoo>

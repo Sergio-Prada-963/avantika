@@ -12,7 +12,8 @@ class AccountPaymentDynamicLine(models.Model):
 
     payment_id = fields.Many2one('account.payment', required=True, ondelete='cascade')
     kind = fields.Selection(
-        [('counterpart', 'Contrapartida'), ('withholding', 'Retención')],
+        [('counterpart', 'Contrapartida'), ('withholding', 'Retención'),
+         ('writeoff', 'Diferencia')],
         required=True,
     )
     move_id = fields.Many2one('account.move', string='Factura de Origen')
@@ -29,6 +30,7 @@ class AccountPaymentDynamicLine(models.Model):
         self.ensure_one()
         return {
             'name': self.name or default_name,
+            'dynamic_source_move_id': self.move_id.id if self.kind == 'counterpart' else False,
             'date_maturity': self.payment_id.date,
             'partner_id': self.partner_id.id,
             'account_id': self.account_id.id,

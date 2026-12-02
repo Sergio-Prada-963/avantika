@@ -7,18 +7,29 @@
         <field name="arch" type="xml">
             <div name="amount_div" position="after">
                 <field name="expected_currency_rate" invisible="1"/>
-                <div class="d-flex gap-1 text-muted"
-                     groups="base.group_multi_currency"
+                <field name="manual_currency_rate" invisible="1"/>
+                <field name="manual_currency_rate_is_manual" invisible="1"/>
+                <label for="currency_trm" string="TRM" groups="base.group_multi_currency"
+                       invisible="currency_id == company_currency_id"/>
+                <div class="d-flex flex-column" groups="base.group_multi_currency"
                      invisible="currency_id == company_currency_id">
-                    <span>1</span>
-                    <field name="company_currency_id" readonly="1" options="{'no_open': True}" class="w-auto"/>
-                    <span>=</span>
-                    <field name="manual_currency_rate" digits="[12,6]" style="max-width: 21ch;"/>
-                    <field name="currency_id" readonly="1" options="{'no_open': True}" class="w-auto"/>
-                    <button type="object" name="refresh_manual_currency_rate" icon="fa-refresh"
-                            title="Restablecer la tasa de cambio a la tasa por defecto según la fecha del pago"
-                            class="btn btn-link p-0"
-                            invisible="manual_currency_rate == expected_currency_rate"/>
+                    <div class="d-flex flex-wrap gap-1 align-items-baseline">
+                        <field name="currency_trm" class="oe_inline" style="max-width: 16ch;"/>
+                        <span class="d-inline-flex gap-1 text-nowrap">
+                            <field name="company_currency_id" readonly="1" options="{'no_open': True}" class="w-auto text-muted"/>
+                            <span class="text-muted">por</span>
+                            <field name="currency_trm_units" class="oe_inline" style="max-width: 10ch;"/>
+                            <field name="currency_id" readonly="1" options="{'no_open': True}" class="w-auto text-muted"/>
+                        </span>
+                        <button type="object" name="refresh_manual_currency_rate" icon="fa-refresh"
+                                string="Tomar tasa del día"
+                                title="Reemplaza la TRM por la tasa del sistema para la fecha del documento"
+                                class="btn btn-link p-0"
+                                invisible="manual_currency_rate == expected_currency_rate"/>
+                    </div>
+                    <div class="text-warning small" invisible="not currency_rate_warning">
+                        <field name="currency_rate_warning" nolabel="1"/>
+                    </div>
                 </div>
             </div>
         </field>

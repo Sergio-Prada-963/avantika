@@ -1,6 +1,6 @@
 {
     'name': 'Advance Payment Management',
-    'version': '19.0.1.0.0',
+    'version': '19.0.1.1.0',
     'category': 'Accounting/Accounting',
     'summary': 'Anticipos sin factura previa, control de saldo a favor y legalización automática',
     'description': """
