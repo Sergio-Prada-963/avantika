@@ -31,12 +31,3 @@ class ResCompany(models.Model):
         help="Límite de días de atraso para el indicador negro. Rango: "
              "desde (Indicador Rojo + 1) en adelante (sin límite superior).",
     )
-    stock_move_display_location_ids = fields.Many2many(
-        'stock.location', 'res_company_stock_move_display_location_rel',
-        'company_id', 'location_id',
-        string="Ubicaciones a mostrar en Programación de pedidos",
-        domain="[('usage', '=', 'internal')]",
-        help="Ubicaciones cuya disponibilidad se muestra en las etiquetas de "
-             "'Programación de pedidos' (incluye sus sububicaciones). Vacío: "
-             "se muestran todas las ubicaciones internas con existencias.",
-    )

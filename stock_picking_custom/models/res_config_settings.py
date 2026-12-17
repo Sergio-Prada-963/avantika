@@ -21,6 +21,3 @@ class ResConfigSettings(models.TransientModel):
         related='company_id.stock_move_indicador_negro', readonly=False,
         string="Indicador Negro (días de atraso)",
     )
-    stock_move_display_location_ids = fields.Many2many(
-        related='company_id.stock_move_display_location_ids', readonly=False,
-    )

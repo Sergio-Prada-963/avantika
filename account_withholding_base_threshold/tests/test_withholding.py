@@ -401,30 +401,6 @@ class TestWithholdingBaseThreshold(AccountTestInvoicingCommon):
         bill.action_post()
         self.assertIn(self.rf35_c, line.tax_ids)
 
-    def test_m5_manual_tax_change_logged_in_chatter(self):
-        bill = self._bill(self.v_pjrc, [self._line(self.p_goods, 1000000)])
-        line = bill.invoice_line_ids
-        line.tax_ids = line.tax_ids - self.rf25_c | self.rf35_c
-        body = bill.message_ids[:1].body
-        self.assertIn('Impuestos modificados manualmente', body)
-        self.assertIn(self.rf35_c.name, body)
-        self.assertIn(self.rf25_c.name, body)
-        bill.action_update_fpos_values()
-        manual_logs = bill.message_ids.filtered(lambda m: 'modificados manualmente' in (m.body or ''))
-        self.assertEqual(len(manual_logs), 1)
-
-    def test_m6_manual_tax_change_logged_in_purchase_chatter(self):
-        po = self._po(self.v_pjrc, self.wh_baq, [(self.p_goods, 1000000)])
-        line = po.order_line
-        self.assertIn(self.rf25_c, line.tax_ids)
-        line.tax_ids -= self.rf25_c
-        body = po.message_ids[:1].body
-        self.assertIn('Impuestos modificados manualmente', body)
-        self.assertIn(self.rf25_c.name, body)
-        po.action_update_taxes()
-        manual_logs = po.message_ids.filtered(lambda m: 'modificados manualmente' in (m.body or ''))
-        self.assertEqual(len(manual_logs), 1)
-
     def test_m3_new_line_computed_existing_untouched(self):
         bill = self._bill(self.v_pjrc, [self._line(self.p_goods, 1000000)])
         first = bill.invoice_line_ids

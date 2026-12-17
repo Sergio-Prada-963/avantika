@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-from odoo import _, api, fields, models
+from odoo import api, fields, models
 
 MOVE_TYPE_TAX_USE = {
     'out_invoice': 'sale',
@@ -38,12 +38,8 @@ class AccountMove(models.Model):
 
     def action_update_fpos_values(self):
         # Botón "Actualizar impuestos y cuentas": único recálculo de las líneas existentes.
-        res = super(AccountMove, self.with_context(wbt_no_tax_log=True)).action_update_fpos_values()
+        res = super().action_update_fpos_values()
         self._wbt_sync_withholding_taxes()
-        for move in self.filtered('partner_id'):
-            move.message_post(body=_(
-                "Se han vuelto a calcular los impuestos de los productos según la posición fiscal %s.",
-                move.fiscal_position_id._get_html_link() if move.fiscal_position_id else ""))
         return res
 
     # ------------------------------------------------------------------
@@ -107,8 +103,3 @@ class AccountMoveLine(models.Model):
         if product_lines:
             product_lines.move_id._wbt_sync_new_lines(product_lines)
         return lines
-
-    def write(self, vals):
-        tracked = self.filtered(lambda l: l.display_type == 'product' and l.move_id.state == 'draft')
-        return self.env['wbt.withholding.mixin']._wbt_write_logging_taxes(
-            tracked, 'move_id', vals, super().write)

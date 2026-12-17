@@ -17,7 +17,6 @@ como en el menú genérico de impresión.
     'depends': [
         'stock',
         'sale_stock',
-        'purchase_stock',
         'product_expiry',
         'sale_order_custom',
         'web',

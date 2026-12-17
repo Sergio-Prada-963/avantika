@@ -28,11 +28,6 @@
                         </div>
                     </div>
                 </setting>
-                <setting id="move_display_location_setting" string="Ubicaciones en Programación de pedidos"
-                    help="Solo se muestra la disponibilidad de estas ubicaciones (y sus sububicaciones) en las etiquetas de Programación de pedidos. Vacío: todas las internas">
-                    <field name="stock_move_display_location_ids" widget="many2many_tags"
-                           options="{'no_create': True}"/>
-                </setting>
             </xpath>
         </field>
     </record>

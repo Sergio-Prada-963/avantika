@@ -23,12 +23,12 @@ class PurchaseOrder(models.Model):
 
     def action_update_taxes(self):
         self.ensure_one()
-        self.order_line.filtered(lambda l: not l.display_type).with_context(wbt_no_tax_log=True)._compute_tax_id()
+        self.order_line.filtered(lambda l: not l.display_type)._compute_tax_id()
         self._wbt_sync_withholding_taxes()
         self.show_update_fpos = False
         if self.partner_id:
             self.message_post(body=_(
-                "Se han vuelto a calcular los impuestos de los productos según la posición fiscal %s.",
+                "Se recalcularon los impuestos según la posición fiscal %s.",
                 self.fiscal_position_id._get_html_link() if self.fiscal_position_id else ""))
 
     @api.model_create_multi
@@ -92,8 +92,3 @@ class PurchaseOrderLine(models.Model):
         if lines:
             lines.order_id._wbt_sync_new_lines(lines)
         return lines
-
-    def write(self, vals):
-        tracked = self.filtered(lambda l: not l.display_type and l.order_id.state != 'cancel')
-        return self.env['wbt.withholding.mixin']._wbt_write_logging_taxes(
-            tracked, 'order_id', vals, super().write)

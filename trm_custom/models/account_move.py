@@ -5,7 +5,7 @@ from odoo import api, fields, models
 class AccountMove(models.Model):
     _inherit = 'account.move'
 
-    trm = fields.Float(
+    trm = fields.Float( 
         string='TRM',
         compute='_compute_trm',
         digits=(16, 5),
@@ -19,7 +19,7 @@ class AccountMove(models.Model):
     @api.depends('currency_id', 'company_id', 'invoice_date', 'date')
     def _compute_trm(self):
         for move in self:
-            date = move.invoice_date or move.date or fields.Date.context_today(move)
+            date = move.invoice_date or move.date or fields.Date.context_today(move) 
             move.trm = move.currency_id._get_conversion_rate(
                 move.currency_id, move.company_id.currency_id, move.company_id, date,
             )

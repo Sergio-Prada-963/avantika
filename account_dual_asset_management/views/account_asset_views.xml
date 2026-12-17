@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+
+    <record id="view_account_asset_form_inherit_dual" model="ir.ui.view">
+        <field name="name">account.asset.form.inherit.dual</field>
+        <field name="model">account.asset</field>
+        <field name="inherit_id" ref="account_asset.view_account_asset_form"/>
+        <field name="arch" type="xml">
+
+            <!-- 1) "Método de Depreciación Alterno" a la derecha de "Depreciation Method"
+                 (seleccionado por el campo "method" que contiene, ya que "string" no se
+                 puede usar como selector de herencia de vistas) -->
+            <xpath expr="//page[@name='main_page']//group[field[@name='method']]" position="after">
+                <group string="Método de Depreciación Alterno" name="alterno_depreciation_method">
+                    <field name="alterno_method"/>
+                    <label for="alterno_method_number" string="Duración"/>
+                    <div class="o_row">
+                        <field name="alterno_method_number" class="oe_inline"/>
+                        <field name="alterno_method_period" nolabel="1"/>
+                    </div>
+                    <field name="alterno_prorata_computation_type"/>
+                </group>
+            </xpath>
+
+            <!-- 2) Mover "Accounting" debajo de "Depreciation Method" (queda debajo del
+                 nuevo grupo alterno, ya que este ocupa la posición a la derecha) -->
+            <xpath expr="//group[@name='alterno_depreciation_method']" position="after">
+                <xpath expr="//page[@name='main_page']//group[field[@name='journal_id']]" position="move"/>
+            </xpath>
+
+            <!-- 3) "Contabilidad Alterna" a la derecha de "Accounting" -->
+            <xpath expr="//page[@name='main_page']//group[field[@name='journal_id']]" position="after">
+                <group string="Contabilidad Alterna" name="alterno_accounting">
+                    <field name="alterno_account_asset_id"/>
+                    <field name="alterno_account_depreciation_id"/>
+                    <field name="alterno_account_depreciation_expense_id"/>
+                    <field name="alterno_journal_id"/>
+                </group>
+            </xpath>
+
+            <!-- 4) Pestaña nativa "Depreciation Board": solo asientos nativos.
+                 Un domain puesto solo en la vista no filtra qué registros ya
+                 vinculados se muestran en un One2many, así que apuntamos el
+                 campo de esta pestaña a native_depreciation_move_ids, que sí
+                 trae el domain aplicado desde su definición Python. -->
+            <xpath expr="//page[@name='depreciation_board']/field[@name='depreciation_move_ids']"
+                   position="attributes">
+                <attribute name="name">native_depreciation_move_ids</attribute>
+            </xpath>
+
+            <!-- 5) Nueva pestaña con su propio campo (mismo modelo account.move,
+                 pero otro nombre de campo): repetir depreciation_move_ids aquí
+                 con otro domain no funciona, ya que Odoo comparte un único
+                 datapoint por nombre de campo en la misma vista. -->
+            <xpath expr="//page[@name='depreciation_board']" position="after">
+                <page string="Depreciación Alterna" name="alterno_depreciation_board"
+                      invisible="not alterno_depreciation_move_ids">
+                    <field name="alterno_depreciation_move_ids" mode="list" readonly="1">
+                        <list string="Líneas de Depreciación Alterna"
+                              decoration-info="state == 'draft'" decoration-muted="state == 'cancel'"
+                              create="0" default_order="date asc, id asc">
+                            <field name="currency_id" column_invisible="True"/>
+                            <field name="date" string="Fecha de Depreciación"/>
+                            <field name="ref"/>
+                            <field name="depreciation_value" widget="monetary" string="Depreciación"
+                                   options="{'currency_field': 'currency_id'}"/>
+                            <field name="asset_depreciated_value" options="{'currency_field': 'currency_id'}"/>
+                            <field name="asset_remaining_value" widget="monetary"
+                                   options="{'currency_field': 'currency_id'}"/>
+                            <field name="name" string="Asiento Contable" widget="open_move_widget"/>
+                            <field name="state" column_invisible="True"/>
+                        </list>
+                    </field>
+                </page>
+            </xpath>
+
+        </field>
+    </record>
+
+</odoo>

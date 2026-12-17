@@ -1,9 +1,7 @@
 # -*- coding: utf-8 -*-
 from datetime import datetime
 
-from markupsafe import Markup
-
-from odoo import Command, _, api, fields, models
+from odoo import Command, fields, models
 from odoo.tools import float_compare
 
 
@@ -75,44 +73,6 @@ class WbtWithholdingMixin(models.AbstractModel):
 
     def _wbt_lines_fields(self):
         return [self._wbt_lines_field()]
-
-    # ------------------------------------------------------------------
-    # Trazabilidad de cambios manuales de impuestos en el chatter
-    # ------------------------------------------------------------------
-    @api.model
-    def _wbt_write_logging_taxes(self, tracked, doc_field, vals, write):
-        """Ejecuta ``write`` de líneas y deja en el chatter del documento los
-        impuestos agregados/quitados a mano en las líneas ``tracked``.
-
-        No se registran los cambios del propio módulo (wbt_skip_sync) ni los
-        del botón de actualizar impuestos (wbt_no_tax_log), que deja su
-        propio mensaje.
-        """
-        ctx = self.env.context
-        if 'tax_ids' not in vals or ctx.get('wbt_skip_sync') or ctx.get('wbt_no_tax_log'):
-            return write(vals)
-        old_taxes = {line.id: line.tax_ids for line in tracked}
-        res = write(vals)
-        for doc in tracked[doc_field]:
-            rows = []
-            for line in tracked.filtered(lambda l: l[doc_field] == doc):
-                added = line.tax_ids - old_taxes[line.id]
-                removed = old_taxes[line.id] - line.tax_ids
-                if not added and not removed:
-                    continue
-                parts = []
-                if added:
-                    parts.append(Markup('%s <span style="color:#28a745;font-weight:bold;">%s</span>') % (
-                        _("agregados:"), ', '.join(added.mapped('name'))))
-                if removed:
-                    parts.append(Markup('%s <span style="color:#dc3545;text-decoration:line-through;">%s</span>') % (
-                        _("quitados:"), ', '.join(removed.mapped('name'))))
-                label = line.product_id.display_name or line.name or _("Línea")
-                rows.append(Markup('<li><b>%s</b>: %s</li>') % (label, Markup('; ').join(parts)))
-            if rows:
-                doc.message_post(body=Markup('%s<ul>%s</ul>') % (
-                    _("Impuestos modificados manualmente:"), Markup('').join(rows)))
-        return res
 
     def _wbt_line_kind(self, product, no_product_mode):
         if product:
