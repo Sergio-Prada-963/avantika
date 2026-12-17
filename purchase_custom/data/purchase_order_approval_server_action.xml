@@ -10,6 +10,7 @@
 # ------------------------------------------------
 # SECCIÓN 0 ► CONFIGURACIÓN
 # ------------------------------------------------
+
 MARGEN_MINIMO = 12.0  # % - Umbral de rentabilidad
 
 NAVY = '#0E3A5C'
@@ -29,6 +30,7 @@ CAMPOS_FACTOR_IMPORTACION_CANDIDATOS = (
     'factor_importacion',
 )
 
+
 def fmt_moneda(v, moneda):
     """Formato estilo contabilidad HTML: Moneda+$ a la izquierda, cifra a la derecha en una sola línea sin desbordes"""
     cod_moneda = moneda.name if moneda else ''
@@ -36,7 +38,7 @@ def fmt_moneda(v, moneda):
     s = '{:,.2f}'.format(v or 0.0)
     entero, decimales = s.split('.')
     val_str = entero.replace(',', '.') + ',' + decimales
-    
+
     etiqueta = ('%s %s' % (cod_moneda, simbolo)).strip()
     return (
         '<div style="display:block;width:100%%;white-space:nowrap;clear:both;">'
@@ -46,13 +48,16 @@ def fmt_moneda(v, moneda):
         '</div>'
     ) % (etiqueta, val_str)
 
+
 def fmt_qty(v):
     return '{:,.0f}'.format(v or 0).replace(',', '.')
+
 
 def fmt_rate(v):
     s = '{:,.2f}'.format(v or 0.0)
     entero, decimales = s.split('.')
     return entero.replace(',', '.') + ',' + decimales
+
 
 def fmt_factor(v):
     s = '{:,.4f}'.format(v or 1.0)
@@ -60,20 +65,24 @@ def fmt_factor(v):
     decimales = decimales.rstrip('0') or '00'
     return entero.replace(',', '.') + ',' + decimales
 
+
 def margen_formula_exacta(p_venta_unit, c_puesto_unit):
-    if p_venta_unit:
-        pct = (1.0 - (c_puesto_unit / p_venta_unit)) * 100.0
-    else:
-        pct = 0.0
-    return pct
+    if p_venta_unit > 0:
+        return (1.0 - (c_puesto_unit / p_venta_unit)) * 100.0
+    elif p_venta_unit == 0.0 and c_puesto_unit > 0:
+        return -100.0
+    return 0.0
+
 
 def color_pct(pct):
     return VERDE_OK if pct >= MARGEN_MINIMO else ROJO_ALERTA
+
 
 def obtener_marca_segura(producto):
     if 'l10n_co_edi_brand' in producto._fields:
         return producto.l10n_co_edi_brand or '—'
     return '—'
+
 
 def obtener_factor_importacion(proveedor):
     for fname in CAMPOS_FACTOR_IMPORTACION_CANDIDATOS:
@@ -86,10 +95,14 @@ def obtener_factor_importacion(proveedor):
                     pass
     return 1.0
 
+
 def fila_row(cols, bg, bold=False, border_bottom=None):
     border = ('border-bottom:1px solid %s;' % border_bottom) if border_bottom else ''
     tds = ''
-    for valor, align, resaltar, color_ov in cols:
+    for item in cols:
+        valor, align, resaltar, color_ov = item[:4]
+        colspan = item[4] if len(item) > 4 else 1
+        ajustar_linea = item[5] if len(item) > 5 else (colspan > 1)
         if resaltar:
             cell_bg = ROJO_ALERTA
             color = BLANCO
@@ -99,11 +112,14 @@ def fila_row(cols, bg, bold=False, border_bottom=None):
             color = color_ov if color_ov else '#1F2937'
             weight = '600' if bold else '400'
 
+        estilo_ancho = 'white-space:nowrap;min-width:130px;' if not ajustar_linea else 'white-space:normal;width:1px;min-width:0;'
+
         tds += (
-            '<td bgcolor="%s" style="padding:9px 10px;text-align:%s;color:%s !important;'
-            'background-color:%s !important;background:%s !important;font-weight:%s;font-size:12.5px;white-space:nowrap;min-width:130px;">%s</td>'
-        ) % (cell_bg, align, color, cell_bg, cell_bg, weight, valor)
+            '<td bgcolor="%s" colspan="%s" style="padding:9px 10px;text-align:%s;color:%s !important;'
+            'background-color:%s !important;background:%s !important;font-weight:%s;font-size:12.5px;%s">%s</td>'
+        ) % (cell_bg, colspan, align, color, cell_bg, cell_bg, weight, estilo_ancho, valor)
     return '<tr bgcolor="%s" style="%s">%s</tr>' % (bg, border, tds)
+
 
 base_url = env['ir.config_parameter'].sudo().get_param('web.base.url')
 
@@ -123,15 +139,94 @@ EMAIL_APROBADOR = aprobador.email
 MONEDA_EMPRESA = po.company_id.currency_id
 fecha_conversion = po.date_order.date() if po.date_order else datetime.date.today()
 
+
 def convertir_moneda(monto, moneda_origen, moneda_destino):
     if not moneda_origen or not moneda_destino or moneda_origen.id == moneda_destino.id:
         return monto
     return moneda_origen._convert(monto, moneda_destino, po.company_id, fecha_conversion)
 
+
+def pesos_componentes_kit(bom_kit, sale_order):
+    pesos = {}
+    for bl in bom_kit.bom_line_ids:
+        pid = bl.product_id.id
+        pesos[pid] = pesos.get(pid, 0.0) + (bl.product_id.standard_price * bl.product_qty)
+
+    if not sum(pesos.values()):
+        pesos = {}
+        for bl in bom_kit.bom_line_ids:
+            comp = bl.product_id
+            costo = 0.0
+            if sale_order:
+                pol_c = env['purchase.order.line'].search([
+                    ('product_id', '=', comp.id),
+                    ('order_id.state', '!=', 'cancel'),
+                    ('sale_line_id.order_id', '=', sale_order.id),
+                ], order='create_date desc', limit=1)
+                if pol_c:
+                    costo = convertir_moneda(pol_c.price_unit, pol_c.order_id.currency_id, MONEDA_EMPRESA)
+            pesos[comp.id] = pesos.get(comp.id, 0.0) + (costo * bl.product_qty)
+
+    if not sum(pesos.values()):
+        pesos = {}
+        for bl in bom_kit.bom_line_ids:
+            pid = bl.product_id.id
+            pesos[pid] = pesos.get(pid, 0.0) + (bl.product_qty or 1.0)
+
+    total_pesos = sum(pesos.values()) or 1.0
+    resultado = {}
+    for k in pesos:
+        resultado[k] = pesos[k] / total_pesos
+    return resultado
+
+
+def buscar_bom_phantom_kit(kit_line_padre):
+    """Busca el BoM phantom asociado al kit vendido.
+
+    Primero intenta por el producto de kit_line_padre (caso estándar donde
+    la línea de venta guarda el producto del kit). Si no encuentra, hace
+    fallback buscando un BoM phantom cuyos componentes coincidan con
+    kit_line_padre.kit_component_line_ids (caso donde la línea padre guarda
+    un producto distinto, por ejemplo el de uno de los componentes)."""
+    if not kit_line_padre or not kit_line_padre.product_id:
+        return env['mrp.bom']
+    prod = kit_line_padre.product_id
+    bom = env['mrp.bom'].search([
+        ('type', '=', 'phantom'),
+        '|',
+        ('product_id', '=', prod.id),
+        ('product_tmpl_id', '=', prod.product_tmpl_id.id),
+    ], limit=1)
+    if bom:
+        return bom
+    if 'kit_component_line_ids' not in kit_line_padre._fields:
+        return env['mrp.bom']
+    comp_ids = kit_line_padre.kit_component_line_ids.mapped('product_id.id')
+    if not comp_ids:
+        return env['mrp.bom']
+    comp_set = set(comp_ids)
+    candidatos = env['mrp.bom'].search([
+        ('type', '=', 'phantom'),
+        ('bom_line_ids.product_id', 'in', comp_ids),
+    ])
+    mejor = env['mrp.bom']
+    mejor_score = 0
+    for cand in candidatos:
+        cand_set = set(cand.bom_line_ids.mapped('product_id.id'))
+        if not cand_set:
+            continue
+        if cand_set == comp_set:
+            return cand
+        score = len(cand_set & comp_set)
+        if score > mejor_score:
+            mejor_score = score
+            mejor = cand
+    return mejor
+
+
 # ------------------------------------------------
 # SECCIÓN 1 ► PROCESAR LA ORDEN SELECCIONADA
 # ------------------------------------------------
-kits_procesados = set()
 
 num_oc = po.name
 fecha_oc = po.date_order.strftime('%d/%m/%Y') if po.date_order else ''
@@ -140,11 +235,54 @@ proveedor = proveedor_partner.name or ''
 empresa = po.company_id.name or 'AVANTIKA'
 moneda_oc = po.currency_id
 
-# Conteo previo para detectar productos duplicados en esta orden
 conteo_productos = {}
 for line in po.order_line:
     pid = line.product_id.id
     conteo_productos[pid] = conteo_productos.get(pid, 0) + 1
+
+sale_lines_cubiertas_por_esta_oc = set(
+    l.sale_line_id.id for l in po.order_line if l.sale_line_id
+)
+
+def calcular_qty_pedida_linea(pol):
+    sl = pol.sale_line_id
+    if not sl:
+        return pol.product_qty
+    kit_padre = sl.kit_line_id if 'kit_line_id' in sl._fields and sl.kit_line_id else False
+    if kit_padre and kit_padre.product_id:
+        p_kit = kit_padre.product_id
+        bom_k = buscar_bom_phantom_kit(kit_padre)
+        if bom_k:
+            q_por_kit = 0.0
+            for b in bom_k.bom_line_ids:
+                if b.product_id.id == pol.product_id.id:
+                    q_por_kit += b.product_qty
+            if q_por_kit:
+                return q_por_kit * (kit_padre.product_uom_qty or 1.0) / (bom_k.product_qty or 1.0)
+    return sl.product_uom_qty
+
+pedida_total_por_producto = {}
+comprar_total_por_producto = {}
+sale_lines_contadas = set()
+
+for pol in po.order_line:
+    pid = pol.product_id.id
+    comprar_total_por_producto[pid] = comprar_total_por_producto.get(pid, 0.0) + pol.product_qty
+    if pol.sale_line_id:
+        if pol.sale_line_id.id in sale_lines_contadas:
+            continue
+        sale_lines_contadas.add(pol.sale_line_id.id)
+    pedida_total_por_producto[pid] = pedida_total_por_producto.get(pid, 0.0) + calcular_qty_pedida_linea(pol)
+
+# Sumar pedidos confirmados de ventas sin entregar de toda la empresa a la columna pedida
+for pid in pedida_total_por_producto.keys():
+    sl_pendientes = env['sale.order.line'].search([
+        ('product_id', '=', pid),
+        ('order_id.state', 'in', ['sale', 'done']),
+        ('id', 'not in', list(sale_lines_contadas)),
+    ])
+    total_sin_entregar = sum(max(sl.product_uom_qty - sl.qty_delivered, 0.0) for sl in sl_pendientes)
+    pedida_total_por_producto[pid] += total_sin_entregar
 
 factor_importacion = obtener_factor_importacion(proveedor_partner)
 hay_factor = factor_importacion and factor_importacion != 1.0
@@ -156,19 +294,22 @@ hay_conversion = bool(moneda_oc and moneda_oc.id != MONEDA_EMPRESA.id)
 fila_tasa_html = ''
 if hay_conversion:
     tasa_cambio = convertir_moneda(1.0, moneda_oc, MONEDA_EMPRESA)
-    fila_tasa_html = '''
-      <tr style="border-top:1px solid %s;">
-        <td style="color:%s !important;font-size:12px;text-align:left;width:200px;padding:8px 12px;">TRM / Tasa de Cambio</td>
-        <td style="font-size:13px;font-weight:600;color:#1F2937 !important;text-align:left;padding:8px 12px;">
-            1 %s = %s &nbsp;<span style="color:%s !important;font-size:11px;">(al %s)</span>
-        </td>
-      </tr>
-    ''' % (BORDER, GRAY_TXT, moneda_oc.name, fmt_moneda(tasa_cambio, MONEDA_EMPRESA), GRAY_TXT, fecha_oc)
+    fila_tasa_html = '''  
+ <tr style="border-top:1px solid %s;">  
+ <td style="color:%s !important;font-size:12px;text-align:left;width:200px;padding:8px 12px;">TRM / Tasa de Cambio</td>  
+ <td style="font-size:13px;font-weight:600;color:#1F2937 !important;text-align:left;padding:8px 12px;">  
+ 1 %s = %s &nbsp;<span style="color:%s !important;font-size:11px;">(al %s)</span>  
+ </td>  
+ </tr>  
+ ''' % (BORDER, GRAY_TXT, moneda_oc.name, fmt_moneda(tasa_cambio, MONEDA_EMPRESA), GRAY_TXT, fecha_oc)
 
 filas_html = ''
 total_exw_moneda_compra = 0.0
 total_puesto_convertido_empresa = 0.0
 total_venta_moneda_empresa = 0.0
+
+kits_para_analisis = {}
+hay_lineas_no_kit = False
 
 for item_num, line in enumerate(po.order_line, start=1):
     producto = line.product_id
@@ -184,7 +325,7 @@ for item_num, line in enumerate(po.order_line, start=1):
         moneda_cotizada = seller[0].currency_id or moneda_oc
     else:
         costo_cotizado_unit = producto.standard_price
-        moneda_cotizada = producto.cost_currency_id or MONEDA_EMPRESA
+        moneda_cotizada = producto.cost_currency_id if 'cost_currency_id' in producto._fields and producto.cost_currency_id else MONEDA_EMPRESA
 
     costo_exw_unit = line.price_unit
     costo_total_exw = costo_exw_unit * cantidad_compra
@@ -201,130 +342,142 @@ for item_num, line in enumerate(po.order_line, start=1):
         ciudad_line = direccion.city or ''
 
     moneda_venta = venta_line.currency_id if venta_line else (venta.currency_id if venta else MONEDA_EMPRESA)
-    if venta_line:
-        precio_unit_venta = venta_line.price_unit
-    else:
-        precio_unit_venta = producto.list_price
 
-    total_venta = precio_unit_venta * cantidad_compra
+    kit_line_padre = False
+    if venta_line and 'kit_line_id' in venta_line._fields and venta_line.kit_line_id:
+        kit_line_padre = venta_line.kit_line_id
+
+    precio_unit_venta = 0.0
+    vencimiento_venta = ''
+    cantidad_pedida_kit = None
+    es_componente_kit = False
+
+    # Verificación de descuento 100%
+    desc_linea = (venta_line.discount or 0.0) if venta_line else 0.0
+    desc_padre = (kit_line_padre.discount or 0.0) if kit_line_padre else 0.0
+
+    if kit_line_padre and kit_line_padre.product_id:
+        prod_kit = kit_line_padre.product_id
+        es_componente_kit = True
+        if 'due_date' in kit_line_padre._fields and kit_line_padre.due_date:
+            vencimiento_venta = kit_line_padre.due_date.strftime('%d/%m/%y')
+        elif venta_line and 'due_date' in venta_line._fields and venta_line.due_date:
+            vencimiento_venta = venta_line.due_date.strftime('%d/%m/%y')
+
+        if desc_padre >= 100.0 or desc_linea >= 100.0:
+            precio_venta_kit_total = 0.0
+        else:
+            precio_venta_kit_total = kit_line_padre.price_subtotal if 'price_subtotal' in kit_line_padre._fields and kit_line_padre.price_subtotal else (kit_line_padre.price_unit * kit_line_padre.product_uom_qty)
+
+        bom_kit = buscar_bom_phantom_kit(kit_line_padre)
+
+        if bom_kit:
+            qty_kits_pedidos = kit_line_padre.product_uom_qty or 1.0
+            qty_bom_kit = bom_kit.product_qty or 1.0
+            qty_por_kit = 0.0
+            for bl_k in bom_kit.bom_line_ids:
+                if bl_k.product_id.id == producto.id:
+                    qty_por_kit += bl_k.product_qty
+            if qty_por_kit:
+                cantidad_pedida_kit = qty_por_kit * qty_kits_pedidos / qty_bom_kit
+
+            pct_participacion = pesos_componentes_kit(bom_kit, venta).get(producto.id, 0.0)
+
+            total_venta = precio_venta_kit_total * pct_participacion
+            cant_base_venta = cantidad_pedida_kit or cantidad_compra
+            precio_unit_venta = total_venta / cant_base_venta if cant_base_venta else 0.0
+        else:
+            if desc_linea >= 100.0:
+                precio_unit_venta = 0.0
+            else:
+                precio_unit_venta = venta_line.price_unit if venta_line else producto.list_price
+            total_venta = precio_unit_venta * cantidad_compra
+
+        nombre_display = producto.name + ' (Pieza de Kit: %s)' % prod_kit.name
+
+        kit_id = kit_line_padre.id
+        if kit_id not in kits_para_analisis:
+            kits_para_analisis[kit_id] = {
+                'kit_line': kit_line_padre,
+                'producto_kit': prod_kit,
+                'sale_order': venta,
+                'moneda_venta': moneda_venta,
+            }
+
+    else:
+        # Línea de venta estándar (no kit)
+        if desc_linea >= 100.0:
+            precio_unit_venta = 0.0
+        else:
+            precio_unit_venta = venta_line.price_unit if venta_line else producto.list_price
+
+        total_venta = precio_unit_venta * cantidad_compra
+        nombre_display = producto.name
+
+        if venta_line and 'due_date' in venta_line._fields and venta_line.due_date:
+            vencimiento_venta = venta_line.due_date.strftime('%d/%m/%y')
 
     precio_unit_venta_cop = convertir_moneda(precio_unit_venta, moneda_venta, MONEDA_EMPRESA)
     pct_margen = margen_formula_exacta(precio_unit_venta_cop, costo_puesto_unit_cop)
 
     presentacion = line.product_uom_id.name if line.product_uom_id else ''
 
-    stock_disponible = venta_line.product_qty_available if venta_line else producto.qty_available
-    cantidad_pedida = venta_line.product_uom_qty if venta_line else line.product_qty
-    cantidad_a_comprar = line.product_qty
-
-    hay_diferencia_cantidad = cantidad_a_comprar != cantidad_pedida
-    vencimiento_venta = venta_line.due_date.strftime('%d/%m/%y') if venta_line and venta_line.due_date else ''
-
-    otras_pendientes = env['sale.order.line'].search([
-        ('product_id', '=', producto.id),
-        ('state', '=', 'sale'),
-        ('id', '!=', venta_line.id if venta_line else 0),
-    ])
-    backorder = sum(l.qty_to_deliver for l in otras_pendientes)
-
-    bom_propio = env['mrp.bom'].search([
-        ('product_tmpl_id', '=', producto.product_tmpl_id.id),
-        ('type', '=', 'phantom'),
-    ], limit=1)
-
-    if bom_propio:
-        comp_vendido = 0.0
-        comp_exw = 0.0
-        filas_componentes = ''
-        for bl in bom_propio.bom_line_ids:
-            comp = bl.product_id
-            cant = bl.product_qty * cantidad_compra
-            v_unit = comp.list_price
-            c_exw_unit = comp.standard_price
-            
-            v = v_unit * cant
-            c_exw = c_exw_unit * cant
-            comp_vendido += v
-            comp_exw += c_exw
-            
-            c_puesto_unit_c = convertir_moneda(c_exw_unit, comp.cost_currency_id, MONEDA_EMPRESA) * factor_importacion
-            v_unit_c = convertir_moneda(v_unit, moneda_venta, MONEDA_EMPRESA)
-            p = margen_formula_exacta(v_unit_c, c_puesto_unit_c)
-
-            filas_componentes += (
-                '<tr bgcolor="%s"><td colspan="12" style="padding:7px 8px 7px 34px;color:%s !important;font-size:12px;background:%s !important;text-align:left;">- %s</td>'
-                '<td style="padding:7px 8px;text-align:right;color:%s !important;font-size:12px;background:%s !important;min-width:130px;">%s</td>'
-                '<td style="padding:7px 8px;text-align:right;color:%s !important;font-size:12px;background:%s !important;min-width:130px;">%s</td>'
-                '<td style="padding:7px 8px;text-align:right;color:%s !important;font-size:12px;background:%s !important;min-width:130px;">%s</td>'
-                '<td style="padding:7px 8px;text-align:right;color:%s !important;font-size:12px;background:%s !important;min-width:130px;">%s</td>'
-                '<td style="padding:7px 8px;text-align:right;color:%s !important;font-size:12px;background:%s !important;min-width:130px;">%s</td>'
-                '<td style="padding:7px 8px;text-align:right;color:%s !important;font-size:12px;background:%s !important;min-width:130px;">%s</td>'
-                '<td style="padding:7px 8px;text-align:right;color:%s !important;font-size:12px;background:%s !important;min-width:130px;">%s</td>'
-                '<td style="padding:7px 8px;text-align:center;color:%s !important;font-size:12px;background:%s !important;">%.1f%%</td></tr>'
-            ) % (BLANCO, GRAY_TXT, BLANCO, comp.name,
-                 GRAY_TXT, BLANCO, fmt_moneda(c_exw_unit, comp.cost_currency_id),
-                 GRAY_TXT, BLANCO, fmt_moneda(c_exw_unit, moneda_oc),
-                 GRAY_TXT, BLANCO, fmt_moneda(c_exw, moneda_oc),
-                 GRAY_TXT, BLANCO, fmt_moneda(c_puesto_unit_c, MONEDA_EMPRESA),
-                 GRAY_TXT, BLANCO, fmt_moneda(c_puesto_unit_c * cant, MONEDA_EMPRESA),
-                 GRAY_TXT, BLANCO, fmt_moneda(v_unit, moneda_venta),
-                 GRAY_TXT, BLANCO, fmt_moneda(v, moneda_venta),
-                 color_pct(p), BLANCO, p)
-
-        cols = [
-            (item_num, 'center', False, GRAY_TXT),
-            (codigo, 'center', es_repetido, None),
-            (producto.name + ' (KIT)', 'left', es_repetido, NAVY if not es_repetido else None),
-            (marca, 'center', False, None),
-            (presentacion or '—', 'center', False, None),
-            (fmt_qty(cantidad_pedida), 'right', False, None),
-            (fmt_qty(cantidad_a_comprar), 'right', hay_diferencia_cantidad, None),
-            (fmt_qty(stock_disponible), 'right', False, None),
-            (fmt_qty(backorder), 'right', False, None),
-            (cliente_line, 'left', False, None),
-            (ciudad_line or '—', 'center', False, None),
-            (vencimiento_venta or '—', 'center', False, None),
-            (fmt_moneda(costo_cotizado_unit, moneda_cotizada), 'right', False, None),
-            (fmt_moneda(costo_exw_unit, moneda_oc), 'right', False, None),
-            (fmt_moneda(costo_total_exw, moneda_oc), 'right', False, None),
-            (fmt_moneda(costo_puesto_unit_cop, MONEDA_EMPRESA), 'right', False, None),
-            (fmt_moneda(costo_puesto_total_cop, MONEDA_EMPRESA), 'right', False, None),
-            (fmt_moneda(precio_unit_venta, moneda_venta), 'right', False, None),
-            (fmt_moneda(total_venta, moneda_venta), 'right', False, None),
-            ('%.1f%%' % pct_margen, 'center', False, color_pct(pct_margen)),
-        ]
-        filas_html += fila_row(cols, bg=BG_LIGHT, bold=True)
-        filas_html += filas_componentes
-
+    if venta_line and 'product_qty_available' in venta_line._fields:
+        stock_disponible = venta_line.product_qty_available
     else:
-        kit_padre_line = venta_line.linked_line_id if venta_line and venta_line.linked_line_id else False
-        nombre_producto = producto.name
-        if kit_padre_line:
-            nombre_producto += ' (pieza de kit: %s)' % kit_padre_line.product_id.name
+        stock_disponible = producto.qty_available
 
-        cols = [
-            (item_num, 'center', False, GRAY_TXT),
-            (codigo, 'center', es_repetido, None),
-            (nombre_producto, 'left', es_repetido, None),
-            (marca, 'center', False, None),
-            (presentacion or '—', 'center', False, None),
-            (fmt_qty(cantidad_pedida), 'right', False, None),
-            (fmt_qty(cantidad_a_comprar), 'right', hay_diferencia_cantidad, None),
-            (fmt_qty(stock_disponible), 'right', False, None),
-            (fmt_qty(backorder), 'right', False, None),
-            (cliente_line, 'left', False, None),
-            (ciudad_line or '—', 'center', False, None),
-            (vencimiento_venta or '—', 'center', False, None),
-            (fmt_moneda(costo_cotizado_unit, moneda_cotizada), 'right', False, None),
-            (fmt_moneda(costo_exw_unit, moneda_oc), 'right', False, None),
-            (fmt_moneda(costo_total_exw, moneda_oc), 'right', False, None),
-            (fmt_moneda(costo_puesto_unit_cop, MONEDA_EMPRESA), 'right', False, None),
-            (fmt_moneda(costo_puesto_total_cop, MONEDA_EMPRESA), 'right', False, None),
+    cantidad_pedida = pedida_total_por_producto.get(producto.id, line.product_qty)
+    cantidad_a_comprar = line.product_qty
+    hay_diferencia_cantidad = abs(comprar_total_por_producto.get(producto.id, 0.0) - cantidad_pedida) > 0.0001
+
+    otras_compras = env['purchase.order.line'].search([
+        ('product_id', '=', producto.id),
+        ('order_id.state', '=', 'purchase'),
+        ('order_id', '!=', po.id),
+    ])
+    backorder = 0.0
+    for l_oc in otras_compras:
+        backorder += max(l_oc.product_qty - l_oc.qty_received, 0.0)
+
+    cols = [
+        (item_num, 'center', False, GRAY_TXT),
+        (codigo, 'center', es_repetido, None),
+        (nombre_display, 'left', es_repetido, None),
+        (marca, 'center', False, None),
+        (presentacion or '—', 'center', False, None),
+        (fmt_qty(cantidad_pedida), 'right', False, None),
+        (fmt_qty(cantidad_a_comprar), 'right', hay_diferencia_cantidad, None),
+        (fmt_qty(stock_disponible), 'right', False, None),
+        (fmt_qty(backorder), 'right', False, None),
+        (cliente_line, 'left', False, None),
+        (ciudad_line or '—', 'center', False, None),
+        (vencimiento_venta or '—', 'center', False, None),
+        (fmt_moneda(costo_cotizado_unit, moneda_cotizada), 'right', False, None),
+        (fmt_moneda(costo_exw_unit, moneda_oc), 'right', False, None),
+        (fmt_moneda(costo_total_exw, moneda_oc), 'right', False, None),
+        (fmt_moneda(costo_puesto_unit_cop, MONEDA_EMPRESA), 'right', False, None),
+        (fmt_moneda(costo_puesto_total_cop, MONEDA_EMPRESA), 'right', False, None),
+    ]
+
+    if es_componente_kit:
+        cols.append(('', 'center', False, None))
+        cols.append((
+            '<div style="text-align:center;font-weight:700;color:' + ROJO_ALERTA + ' !important;font-size:11.5px;line-height:1.35;">'
+            'COMPONENTE DE KIT<br>'
+            '<span style="font-weight:600;">Rentabilidad en el cuadro del kit</span>'
+            '</div>',
+            'center', False, ROJO_ALERTA, 1, True,
+        ))
+        cols.append(('', 'center', False, None))
+    else:
+        hay_lineas_no_kit = True
+        cols += [
             (fmt_moneda(precio_unit_venta, moneda_venta), 'right', False, None),
             (fmt_moneda(total_venta, moneda_venta), 'right', False, None),
             ('%.1f%%' % pct_margen, 'center', False, color_pct(pct_margen)),
         ]
-        filas_html += fila_row(cols, bg=BLANCO, bold=False, border_bottom=BORDER)
+    filas_html += fila_row(cols, bg=BLANCO, bold=False, border_bottom=BORDER)
 
     total_exw_moneda_compra += costo_total_exw
     total_puesto_convertido_empresa += costo_puesto_total_cop
@@ -332,173 +485,298 @@ for item_num, line in enumerate(po.order_line, start=1):
 
 pct_ponderado = margen_formula_exacta(total_venta_moneda_empresa, total_puesto_convertido_empresa)
 
+todo_es_kit = bool(po.order_line) and not hay_lineas_no_kit
+pct_total_card = '—' if todo_es_kit else '%.1f%%' % pct_ponderado
+pct_total_fila = '' if todo_es_kit else '%.1f%%' % pct_ponderado
+color_total_pct = GRAY_TXT if todo_es_kit else color_pct(pct_ponderado)
+
+
+# ------------------------------------------------
+# SECCIÓN 1.B ► TABLAS DE ANÁLISIS DE KITS
+# ------------------------------------------------
+html_kits_seccion = ''
+
+if kits_para_analisis:
+    for kit_id, kit_data in kits_para_analisis.items():
+        prod_kit = kit_data['producto_kit']
+        kit_line = kit_data['kit_line']
+        sale_order = kit_data['sale_order']
+        m_venta = kit_data['moneda_venta']
+
+        bom_kit = buscar_bom_phantom_kit(kit_line)
+
+        if bom_kit:
+            desc_k = kit_line.discount or 0.0
+            if desc_k >= 100.0:
+                precio_venta_kit_total = 0.0
+            else:
+                precio_venta_kit_total = kit_line.price_subtotal if 'price_subtotal' in kit_line._fields and kit_line.price_subtotal else (kit_line.price_unit * kit_line.product_uom_qty)
+
+            qty_kits_pedidos = kit_line.product_uom_qty or 1.0
+            qty_bom_kit = bom_kit.product_qty or 1.0
+
+            filas_comp_kit = ''
+            tot_kit_costo_puesto_cop = 0.0
+            tot_kit_venta_cop = convertir_moneda(precio_venta_kit_total, m_venta, MONEDA_EMPRESA)
+
+            for idx_c, bl in enumerate(bom_kit.bom_line_ids, start=1):
+                comp_prod = bl.product_id
+                cant_comp_bom = bl.product_qty
+                cant_comp = cant_comp_bom * qty_kits_pedidos / qty_bom_kit
+
+                pol = env['purchase.order.line'].search([
+                    ('product_id', '=', comp_prod.id),
+                    ('order_id.state', 'in', ['draft', 'sent', 'to approve', 'purchase', 'done']),
+                    ('sale_line_id.order_id', '=', sale_order.id if sale_order else False)
+                ], limit=1)
+
+                if pol:
+                    c_exw_unit = pol.price_unit
+                    c_moneda_compra = pol.order_id.currency_id
+                    nombre_oc = pol.order_id.name
+                    se_compra_aqui = pol.order_id.id == po.id
+                else:
+                    c_exw_unit = comp_prod.standard_price
+                    c_moneda_compra = comp_prod.cost_currency_id if 'cost_currency_id' in comp_prod._fields and comp_prod.cost_currency_id else MONEDA_EMPRESA
+                    nombre_oc = 'Sin OC'
+                    se_compra_aqui = False
+
+                c_puesto_unit_cop = convertir_moneda(c_exw_unit, c_moneda_compra, MONEDA_EMPRESA) * factor_importacion
+                c_puesto_tot_cop = c_puesto_unit_cop * cant_comp
+
+                tot_kit_costo_puesto_cop += c_puesto_tot_cop
+
+                bg_comp = '#FEF3C7' if se_compra_aqui else BLANCO
+                ref_oc_txt = (nombre_oc + ' (Esta OC)') if se_compra_aqui else nombre_oc
+                weight_comp = '700' if se_compra_aqui else '400'
+
+                filas_comp_kit += (
+                    '<tr bgcolor="' + bg_comp + '" style="border-bottom:1px solid ' + BORDER + ';background-color:' + bg_comp + ' !important;">'
+                    '<td style="padding:8px;text-align:center;font-size:12px;color:#1F2937 !important;">' + str(idx_c) + '</td>'
+                    '<td style="padding:8px;text-align:center;font-size:12px;color:#1F2937 !important;">' + (comp_prod.default_code or '—') + '</td>'
+                    '<td style="padding:8px;text-align:left;font-size:12px;font-weight:' + weight_comp + ';color:#1F2937 !important;">' + comp_prod.name + '</td>'
+                    '<td style="padding:8px;text-align:center;font-size:12px;font-weight:600;color:#1F2937 !important;">' + ref_oc_txt + '</td>'
+                    '<td style="padding:8px;text-align:right;font-size:12px;color:#1F2937 !important;">' + fmt_qty(cant_comp) + '</td>'
+                    '<td style="padding:8px;text-align:right;font-size:12px;color:#1F2937 !important;">' + fmt_moneda(c_exw_unit, c_moneda_compra) + '</td>'
+                    '<td style="padding:8px;text-align:right;font-size:12px;color:#1F2937 !important;">' + fmt_moneda(c_puesto_unit_cop, MONEDA_EMPRESA) + '</td>'
+                    '</tr>'
+                )
+
+            margen_kit_ponderado = margen_formula_exacta(tot_kit_venta_cop, tot_kit_costo_puesto_cop)
+
+            html_kits_seccion += (
+                '<tr><td style="padding:24px 0 6px;">'
+                '<span style="font-size:15px;font-weight:700;color:' + NAVY + ' !important;">🧩 Estructura y Rentabilidad Ponderada del Kit: ' + prod_kit.name + '</span>'
+                '</td></tr>'
+                '<tr><td>'
+                '<div style="border:1px solid ' + BORDER + ';border-radius:10px;overflow:hidden;">'
+                '<table style="width:100%;border-collapse:collapse;background:' + BLANCO + ' !important;" bgcolor="' + BLANCO + '">'
+                '<tr bgcolor="' + NAVY + '">'
+                '<th style="padding:8px;color:#ffffff !important;font-size:11px;text-align:center;">#</th>'
+                '<th style="padding:8px;color:#ffffff !important;font-size:11px;text-align:center;">CÓDIGO</th>'
+                '<th style="padding:8px;color:#ffffff !important;font-size:11px;text-align:left;">COMPONENTES DEL KIT</th>'
+                '<th style="padding:8px;color:#ffffff !important;font-size:11px;text-align:center;">ORDEN DE COMPRA</th>'
+                '<th style="padding:8px;color:#ffffff !important;font-size:11px;text-align:right;">CANT.</th>'
+                '<th style="padding:8px;color:#ffffff !important;font-size:11px;text-align:right;">COSTO EXW</th>'
+                '<th style="padding:8px;color:#ffffff !important;font-size:11px;text-align:right;">COSTO PUESTO (' + MONEDA_EMPRESA.name + ')</th>'
+                '</tr>'
+                + filas_comp_kit +
+                '</table>'
+                '</div>'
+                '</td></tr>'
+                '<tr><td style="padding:10px 0 0;">'
+                '<table style="width:100%;border-collapse:separate;border-spacing:0;" cellpadding="0" cellspacing="0"><tr>'
+                '<td style="width:33.33%;padding-right:6px;">'
+                '<div style="background:' + BLANCO + ' !important;border:1px solid ' + BORDER + ';border-radius:10px;padding:12px;text-align:center;">'
+                '<div style="font-size:11px;color:' + GRAY_TXT + ' !important;font-weight:700;">COSTO TOTAL DEL KIT (' + MONEDA_EMPRESA.name + ')</div>'
+                '<div style="font-size:15px;font-weight:700;color:' + NAVY + ' !important;margin-top:4px;">' + fmt_moneda(tot_kit_costo_puesto_cop, MONEDA_EMPRESA) + '</div>'
+                '</div></td>'
+                '<td style="width:33.33%;padding:0 3px;">'
+                '<div style="background:' + BLANCO + ' !important;border:1px solid ' + BORDER + ';border-radius:10px;padding:12px;text-align:center;">'
+                '<div style="font-size:11px;color:' + GRAY_TXT + ' !important;font-weight:700;">PRECIO DE VENTA TOTAL DEL KIT (' + MONEDA_EMPRESA.name + ')</div>'
+                '<div style="font-size:15px;font-weight:700;color:' + NAVY + ' !important;margin-top:4px;">' + fmt_moneda(tot_kit_venta_cop, MONEDA_EMPRESA) + '</div>'
+                '</div></td>'
+                '<td style="width:33.33%;padding-left:6px;">'
+                '<div style="background:' + BLANCO + ' !important;border:1px solid ' + BORDER + ';border-radius:10px;padding:12px;text-align:center;">'
+                '<div style="font-size:11px;color:' + GRAY_TXT + ' !important;font-weight:700;">MARGEN DEL KIT COMPLETO</div>'
+                '<div style="font-size:18px;font-weight:800;color:' + color_pct(margen_kit_ponderado) + ' !important;margin-top:4px;">' + ('%.1f' % margen_kit_ponderado) + '%</div>'
+                '</div></td>'
+                '</tr></table>'
+                '</td></tr>'
+            )
+
+
 link_po = '%s/odoo/purchase/%s' % (base_url, po.id)
 link_aprobar = po.get_portal_url(suffix='/approve')
 link_rechazar = po.get_portal_url(suffix='/reject')
 
 boton_rechazar_html = ''
 if link_rechazar:
-    boton_rechazar_html = '''
-        <td style="width:16px;line-height:1px;font-size:1px;">&nbsp;</td>
-        <td bgcolor="%s" style="background-color:%s;border-radius:26px;">
-          <a href="%s" style="display:block;padding:15px 30px;font-size:15px;font-weight:700;font-family:Arial, Helvetica, sans-serif;background-color:%s;color:#ffffff;text-decoration:none;">✖ Rechazar Orden</a>
-        </td>
-    ''' % (ROJO_ALERTA, ROJO_ALERTA, link_rechazar, ROJO_ALERTA)
+    boton_rechazar_html = '''  
+ <td style="width:16px;line-height:1px;font-size:1px;">&nbsp;</td>  
+ <td bgcolor="%s" style="background-color:%s;border-radius:26px;">  
+ <a href="%s" style="display:block;padding:15px 30px;font-size:15px;font-weight:700;font-family:Arial, Helvetica, sans-serif;background-color:%s;color:#ffffff;text-decoration:none;">✖ Rechazar Orden</a>  
+ </td>  
+ ''' % (ROJO_ALERTA, ROJO_ALERTA, link_rechazar, ROJO_ALERTA)
 
 # ------------------------------------------------
 # SECCIÓN 2 ► CONSTRUCCIÓN DEL HTML
 # ------------------------------------------------
+
 html = '''
-<div style="font-family: Arial, Helvetica, sans-serif; background-color:%(bg)s; padding:24px 0;">
-<table align="center" cellpadding="0" cellspacing="0" bgcolor="%(bg)s" style="width:680px;max-width:94%%;margin:0 auto;background:%(bg)s !important;">
 
-  <tr><td style="padding:0 4px 20px;">
-    <table style="width:100%%;"><tr>
-      <td>
-        <div style="font-size:20px;font-weight:800;color:%(navy)s !important;letter-spacing:0.5px;">%(empresa)s</div>
-        <div style="font-size:13px;color:%(gray)s !important;">Solicitud de Aprobación de Compra</div>
-      </td>
-      <td style="text-align:right;">
-        <div style="font-size:11px;color:%(gray)s !important;">Orden de Compra</div>
-        <div style="font-size:15px;font-weight:700;color:%(navy)s !important;">%(num_oc)s &nbsp;·&nbsp; %(fecha_oc)s</div>
-      </td>
-    </tr></table>
-  </td></tr>
+<div contenteditable="false" data-oe-protected="true" style="font-family: Arial, Helvetica, sans-serif; background:%(bg)s !important; padding:24px 0; color-scheme:light; -webkit-color-scheme:light;">
+<table align="center" cellpadding="0" cellspacing="0" bgcolor="%(bg)s" style="width:680px;max-width:94%%;margin:0 auto;background:%(bg)s !important;">  
+   
+  <tr><td style="padding:0 4px 20px;">  
+    <table style="width:100%%;"><tr>  
+      <td>  
+        <div style="font-size:20px;font-weight:800;color:%(navy)s !important;letter-spacing:0.5px;">%(empresa)s</div>  
+        <div style="font-size:13px;color:%(gray)s !important;">Solicitud de Aprobación de Compra</div>  
+      </td>  
+      <td style="text-align:right;">  
+        <div style="font-size:11px;color:%(gray)s !important;">Orden de Compra</div>  
+        <div style="font-size:15px;font-weight:700;color:%(navy)s !important;">%(num_oc)s &nbsp;·&nbsp; %(fecha_oc)s</div>  
+      </td>  
+    </tr></table>  
+  </td></tr>  
+   
+  <tr><td style="padding-bottom:20px;">  
+    <table style="width:100%%;" cellpadding="0" cellspacing="0"><tr>  
+      <td style="width:33.33%%;padding-right:6px;">  
+        <div style="background:%(blanco)s !important;border:1px solid %(border)s;border-radius:10px;padding:14px 12px;text-align:center;">  
+          <div style="font-size:11.5px;color:%(gray)s !important;">📦 Costo Compra Total EXW</div>  
+          <div style="font-size:16px;font-weight:700;color:%(navy)s !important;margin-top:4px;">%(tot_exw)s</div>  
+        </div>  
+      </td>  
+      <td style="width:33.33%%;padding:0 3px;">  
+        <div style="background:%(blanco)s !important;border:1px solid %(border)s;border-radius:10px;padding:14px 12px;text-align:center;">  
+          <div style="font-size:11.5px;color:%(gray)s !important;">💰 Precio Venta Total</div>  
+          <div style="font-size:16px;font-weight:700;color:%(navy)s !important;margin-top:4px;">%(tot_venta_card)s</div>  
+        </div>  
+      </td>  
+      <td style="width:33.33%%;padding-left:6px;">  
+        <div style="background:%(blanco)s !important;border:1px solid %(border)s;border-radius:10px;padding:14px 12px;text-align:center;">  
+          <div style="font-size:11.5px;color:%(gray)s !important;">📈 Margen Promedio</div>  
+          <div style="font-size:16px;font-weight:700;color:%(color_total)s !important;margin-top:4px;">%(pct_total_card)s</div>  
+        </div>  
+      </td>  
+    </tr></table>  
+  </td></tr>  
+   
+  <tr><td style="padding-bottom:20px;">  
+    <table style="width:100%%;background:%(blanco)s !important;border:1px solid %(border)s;border-radius:10px;" cellpadding="6" cellspacing="0" bgcolor="%(blanco)s">  
+      <tr>  
+        <td style="color:%(gray)s !important;font-size:12px;width:200px;text-align:left;padding:8px 12px;">Proveedor</td>  
+        <td style="font-size:13px;font-weight:600;color:#1F2937 !important;text-align:left;padding:8px 12px;">%(proveedor)s</td>  
+      </tr>  
+      <tr style="border-top:1px solid %(border)s;">  
+        <td style="color:%(gray)s !important;font-size:12px;width:200px;text-align:left;padding:8px 12px;">Moneda OC</td>  
+        <td style="font-size:13px;font-weight:600;color:#1F2937 !important;text-align:left;padding:8px 12px;">%(moneda_oc)s</td>  
+      </tr>  
+      <tr style="border-top:1px solid %(border)s;">  
+        <td style="color:%(gray)s !important;font-size:12px;width:200px;text-align:left;padding:8px 12px;">Cond. Pago Proveedor</td>  
+        <td style="font-size:13px;font-weight:600;color:#1F2937 !important;text-align:left;padding:8px 12px;">%(cond_pago_proveedor)s</td>  
+      </tr>  
+      <tr style="border-top:1px solid %(border)s;">  
+        <td style="color:%(gray)s !important;font-size:12px;width:200px;text-align:left;padding:8px 12px;">Cond. Pago de esta OC</td>  
+        <td style="font-size:13px;font-weight:600;color:#1F2937 !important;text-align:left;padding:8px 12px;">%(cond_pago_oc)s</td>  
+      </tr>  
+      %(fila_factor)s  
+      %(fila_tasa)s  
+    </table>  
+  </td></tr>  
+   
+  <tr><td style="padding-bottom:6px;">  
+    <span style="font-size:15px;font-weight:600;color:%(navy)s !important;">📋 Detalle de Productos</span>  
+    <div style="font-size:11px;color:%(gray)s !important;margin-top:2px;">Desliza horizontalmente para ver todas las columnas →</div>  
+  </td></tr>  
+  <tr><td>  
+    <div style="overflow-x:auto;-webkit-overflow-scrolling:touch;border:1px solid %(border)s;border-radius:10px;">  
+    <table style="min-width:1850px;width:100%%;border-collapse:collapse;background:%(blanco)s !important;" bgcolor="%(blanco)s">  
+      <tr bgcolor="%(navy)s">  
+        <th bgcolor="%(navy)s" style="padding:10px 6px;text-align:center;color:#ffffff;font-size:11px;font-weight:700;vertical-align:middle;border-right:1px solid rgba(255,255,255,0.15);">#</th>  
+        <th bgcolor="%(navy)s" style="padding:10px 6px;text-align:center;color:#ffffff;font-size:11px;font-weight:700;vertical-align:middle;border-right:1px solid rgba(255,255,255,0.15);">CÓDIGO</th>  
+        <th bgcolor="%(navy)s" style="padding:10px 6px;text-align:center;color:#ffffff;font-size:11px;font-weight:700;vertical-align:middle;border-right:1px solid rgba(255,255,255,0.15);">PRODUCTO</th>  
+        <th bgcolor="%(navy)s" style="padding:10px 6px;text-align:center;color:#ffffff;font-size:11px;font-weight:700;vertical-align:middle;border-right:1px solid rgba(255,255,255,0.15);">MARCA</th>  
+        <th bgcolor="%(navy)s" style="padding:10px 6px;text-align:center;color:#ffffff;font-size:11px;font-weight:700;vertical-align:middle;border-right:1px solid rgba(255,255,255,0.15);">PRESENTACIÓN</th>  
+        <th bgcolor="%(navy)s" style="padding:10px 6px;text-align:center;color:#ffffff;font-size:11px;font-weight:700;vertical-align:middle;border-right:1px solid rgba(255,255,255,0.15);">CANTIDAD PEDIDA</th>  
+        <th bgcolor="%(navy)s" style="padding:10px 6px;text-align:center;color:#ffffff;font-size:11px;font-weight:700;vertical-align:middle;border-right:1px solid rgba(255,255,255,0.15);">CANTIDAD A COMPRAR</th>  
+        <th bgcolor="%(navy)s" style="padding:10px 6px;text-align:center;color:#ffffff;font-size:11px;font-weight:700;vertical-align:middle;border-right:1px solid rgba(255,255,255,0.15);">STOCK</th>  
+        <th bgcolor="%(navy)s" style="padding:10px 6px;text-align:center;color:#ffffff;font-size:11px;font-weight:700;vertical-align:middle;border-right:1px solid rgba(255,255,255,0.15);">BACKORDER</th>  
+        <th bgcolor="%(navy)s" style="padding:10px 6px;text-align:center;color:#ffffff;font-size:11px;font-weight:700;vertical-align:middle;border-right:1px solid rgba(255,255,255,0.15);">CLIENTE</th>  
+        <th bgcolor="%(navy)s" style="padding:10px 6px;text-align:center;color:#ffffff;font-size:11px;font-weight:700;vertical-align:middle;border-right:1px solid rgba(255,255,255,0.15);">CIUDAD</th>  
+        <th bgcolor="%(navy)s" style="padding:10px 6px;text-align:center;color:#ffffff;font-size:11px;font-weight:700;vertical-align:middle;border-right:1px solid rgba(255,255,255,0.15);">FECHA DE COMPROMISO<br>(DD/MM/AA)</th>  
+          
+        <!-- Bloque Costo Cotizado -->  
+        <th bgcolor="%(amber)s" style="padding:10px 8px;text-align:center;color:#ffffff;font-size:10.5px;font-weight:700;vertical-align:middle;border-right:2px solid #ffffff;min-width:150px;">COSTO COTIZADO<br>UNITARIO EXW</th>  
+          
+        <!-- Bloque Costo de Compra EXW -->  
+        <th bgcolor="%(compra_bg)s" style="padding:10px 8px;text-align:center;color:#ffffff;font-size:10.5px;font-weight:700;vertical-align:middle;border-right:1px solid rgba(255,255,255,0.2);min-width:150px;">COSTO DE COMPRA<br>UNITARIO EXW</th>  
+        <th bgcolor="%(compra_bg)s" style="padding:10px 8px;text-align:center;color:#ffffff;font-size:10.5px;font-weight:700;vertical-align:middle;border-right:1px solid rgba(255,255,255,0.2);min-width:150px;">COSTO DE COMPRA<br>TOTAL EXW</th>  
+          
+        <!-- Bloque Costo Puesto en Avantika antes de IVA (COP) -->  
+        <th bgcolor="%(compra_bg)s" style="padding:10px 8px;text-align:center;color:#ffffff;font-size:10.5px;font-weight:700;vertical-align:middle;border-right:1px solid rgba(255,255,255,0.2);min-width:180px;">COSTO UNITARIO DE COMPRA PUESTO EN AVANTIKA ANTES DE IVA (%(moneda_empresa)s)</th>  
+        <th bgcolor="%(compra_bg)s" style="padding:10px 8px;text-align:center;color:#ffffff;font-size:10.5px;font-weight:700;vertical-align:middle;border-right:2px solid #ffffff;min-width:180px;">COSTO TOTAL DE COMPRA PUESTO EN AVANTIKA ANTES DE IVA (%(moneda_empresa)s)</th>  
+          
+        <!-- Bloque Precio de Venta -->  
+        <th bgcolor="%(venta_bg)s" style="padding:10px 8px;text-align:center;color:#ffffff;font-size:10.5px;font-weight:700;vertical-align:middle;border-right:1px solid rgba(255,255,255,0.2);min-width:150px;">PRECIO DE VENTA<br>UNITARIO</th>  
+        <th bgcolor="%(venta_bg)s" style="padding:10px 8px;text-align:center;color:#ffffff;font-size:10.5px;font-weight:700;vertical-align:middle;border-right:2px solid #ffffff;min-width:170px;">PRECIO DE VENTA TOTAL<br>ANTES DE IVA</th>  
+          
+        <!-- Bloque Margen -->  
+        <th bgcolor="%(teal)s" style="padding:10px 6px;text-align:center;color:#ffffff;font-size:11px;font-weight:700;vertical-align:middle;">PERCENTIL MARGEN</th>  
+      </tr>  
+      %(filas)s  
+      <!-- Fila de Totales -->  
+      <tr bgcolor="%(navy)s" style="border-top:2px solid %(navy)s;background-color:%(navy)s !important;">  
+        <td style="padding:12px 8px;background:%(navy)s !important;"></td>  
+        <td colspan="13" style="padding:12px 8px;font-weight:700;color:#ffffff !important;background:%(navy)s !important;font-size:13.5px;text-align:right;">TOTALES</td>  
+        <td style="padding:12px 10px;text-align:right;font-weight:700;color:#ffffff !important;background:%(navy)s !important;font-size:13.5px;min-width:150px;">%(tot_exw)s</td>  
+        <td style="padding:12px 8px;background:%(navy)s !important;"></td>  
+        <td style="padding:12px 10px;text-align:right;font-weight:700;color:#ffffff !important;background:%(navy)s !important;font-size:13.5px;min-width:180px;">%(tot_puesto_cop)s</td>  
+        <td style="padding:12px 8px;background:%(navy)s !important;"></td>  
+        <td style="padding:12px 10px;text-align:right;font-weight:700;color:#ffffff !important;background:%(navy)s !important;font-size:13.5px;min-width:170px;">%(tot_venta_fila)s</td>  
+        <td style="padding:12px 8px;text-align:center;font-weight:700;color:#ffffff !important;background:%(navy)s !important;font-size:13.5px;">%(pct_total_fila)s</td>  
+      </tr>  
+    </table>  
+    </div>  
+  </td></tr>  
+   
+  <!-- Sección de Análisis de Kits Adicional -->
+  %(seccion_kits)s
 
-  <tr><td style="padding-bottom:20px;">
-    <table style="width:100%%;" cellpadding="0" cellspacing="0"><tr>
-      <td style="width:33.33%%;padding-right:6px;">
-        <div style="background-color:%(blanco)s;border:1px solid %(border)s;border-radius:10px;padding:14px 12px;text-align:center;">
-          <div style="font-size:11.5px;color:%(gray)s !important;">📦 Costo Compra Total EXW</div>
-          <div style="font-size:16px;font-weight:700;color:%(navy)s !important;margin-top:4px;">%(tot_exw)s</div>
-        </div>
-      </td>
-      <td style="width:33.33%%;padding:0 3px;">
-        <div style="background-color:%(blanco)s;border:1px solid %(border)s;border-radius:10px;padding:14px 12px;text-align:center;">
-          <div style="font-size:11.5px;color:%(gray)s !important;">💰 Precio Venta Total</div>
-          <div style="font-size:16px;font-weight:700;color:%(navy)s !important;margin-top:4px;">%(tot_venta_empresa)s</div>
-        </div>
-      </td>
-      <td style="width:33.33%%;padding-left:6px;">
-        <div style="background-color:%(blanco)s;border:1px solid %(border)s;border-radius:10px;padding:14px 12px;text-align:center;">
-          <div style="font-size:11.5px;color:%(gray)s !important;">📈 Margen Promedio</div>
-          <div style="font-size:16px;font-weight:700;color:%(color_total)s !important;margin-top:4px;">%(pct_total)s%%</div>
-        </div>
-      </td>
-    </tr></table>
-  </td></tr>
-
-  <tr><td style="padding-bottom:20px;">
-    <table style="width:100%%;background:%(blanco)s !important;border:1px solid %(border)s;border-radius:10px;" cellpadding="6" cellspacing="0" bgcolor="%(blanco)s">
-      <tr>
-        <td style="color:%(gray)s !important;font-size:12px;width:200px;text-align:left;padding:8px 12px;">Proveedor</td>
-        <td style="font-size:13px;font-weight:600;color:#1F2937 !important;text-align:left;padding:8px 12px;">%(proveedor)s</td>
-      </tr>
-      <tr style="border-top:1px solid %(border)s;">
-        <td style="color:%(gray)s !important;font-size:12px;width:200px;text-align:left;padding:8px 12px;">Moneda OC</td>
-        <td style="font-size:13px;font-weight:600;color:#1F2937 !important;text-align:left;padding:8px 12px;">%(moneda_oc)s</td>
-      </tr>
-      <tr style="border-top:1px solid %(border)s;">
-        <td style="color:%(gray)s !important;font-size:12px;width:200px;text-align:left;padding:8px 12px;">Cond. Pago Proveedor</td>
-        <td style="font-size:13px;font-weight:600;color:#1F2937 !important;text-align:left;padding:8px 12px;">%(cond_pago_proveedor)s</td>
-      </tr>
-      <tr style="border-top:1px solid %(border)s;">
-        <td style="color:%(gray)s !important;font-size:12px;width:200px;text-align:left;padding:8px 12px;">Cond. Pago de esta OC</td>
-        <td style="font-size:13px;font-weight:600;color:#1F2937 !important;text-align:left;padding:8px 12px;">%(cond_pago_oc)s</td>
-      </tr>
-      %(fila_factor)s
-      %(fila_tasa)s
-    </table>
-  </td></tr>
-
-  <tr><td style="padding-bottom:6px;">
-    <span style="font-size:15px;font-weight:600;color:%(navy)s !important;">📋 Detalle de Productos</span>
-    <div style="font-size:11px;color:%(gray)s !important;margin-top:2px;">Desliza horizontalmente para ver todas las columnas →</div>
-  </td></tr>
-  <tr><td>
-    <div style="overflow-x:auto;-webkit-overflow-scrolling:touch;border:1px solid %(border)s;border-radius:10px;">
-    <table style="min-width:1850px;width:100%%;border-collapse:collapse;background:%(blanco)s !important;" bgcolor="%(blanco)s">
-      <!-- Encabezados en Mayúscula Sostenida, Palabras Completas y Negrita -->
-      <tr bgcolor="%(navy)s">
-        <th bgcolor="%(navy)s" style="padding:10px 6px;text-align:center;color:#ffffff;font-size:11px;font-weight:700;vertical-align:middle;border-right:1px solid rgba(255,255,255,0.15);">#</th>
-        <th bgcolor="%(navy)s" style="padding:10px 6px;text-align:center;color:#ffffff;font-size:11px;font-weight:700;vertical-align:middle;border-right:1px solid rgba(255,255,255,0.15);">CÓDIGO</th>
-        <th bgcolor="%(navy)s" style="padding:10px 6px;text-align:center;color:#ffffff;font-size:11px;font-weight:700;vertical-align:middle;border-right:1px solid rgba(255,255,255,0.15);">PRODUCTO</th>
-        <th bgcolor="%(navy)s" style="padding:10px 6px;text-align:center;color:#ffffff;font-size:11px;font-weight:700;vertical-align:middle;border-right:1px solid rgba(255,255,255,0.15);">MARCA</th>
-        <th bgcolor="%(navy)s" style="padding:10px 6px;text-align:center;color:#ffffff;font-size:11px;font-weight:700;vertical-align:middle;border-right:1px solid rgba(255,255,255,0.15);">PRESENTACIÓN</th>
-        <th bgcolor="%(navy)s" style="padding:10px 6px;text-align:center;color:#ffffff;font-size:11px;font-weight:700;vertical-align:middle;border-right:1px solid rgba(255,255,255,0.15);">CANTIDAD PEDIDA</th>
-        <th bgcolor="%(navy)s" style="padding:10px 6px;text-align:center;color:#ffffff;font-size:11px;font-weight:700;vertical-align:middle;border-right:1px solid rgba(255,255,255,0.15);">CANTIDAD A COMPRAR</th>
-        <th bgcolor="%(navy)s" style="padding:10px 6px;text-align:center;color:#ffffff;font-size:11px;font-weight:700;vertical-align:middle;border-right:1px solid rgba(255,255,255,0.15);">STOCK</th>
-        <th bgcolor="%(navy)s" style="padding:10px 6px;text-align:center;color:#ffffff;font-size:11px;font-weight:700;vertical-align:middle;border-right:1px solid rgba(255,255,255,0.15);">BACKORDER</th>
-        <th bgcolor="%(navy)s" style="padding:10px 6px;text-align:center;color:#ffffff;font-size:11px;font-weight:700;vertical-align:middle;border-right:1px solid rgba(255,255,255,0.15);">CLIENTE</th>
-        <th bgcolor="%(navy)s" style="padding:10px 6px;text-align:center;color:#ffffff;font-size:11px;font-weight:700;vertical-align:middle;border-right:1px solid rgba(255,255,255,0.15);">CIUDAD</th>
-        <th bgcolor="%(navy)s" style="padding:10px 6px;text-align:center;color:#ffffff;font-size:11px;font-weight:700;vertical-align:middle;border-right:1px solid rgba(255,255,255,0.15);">FECHA DE COMPROMISO<br>(DD/MM/AA)</th>
-        
-        <!-- Bloque Costo Cotizado -->
-        <th bgcolor="%(amber)s" style="padding:10px 8px;text-align:center;color:#ffffff;font-size:10.5px;font-weight:700;vertical-align:middle;border-right:2px solid #ffffff;min-width:150px;">COSTO COTIZADO<br>UNITARIO EXW</th>
-        
-        <!-- Bloque Costo de Compra EXW -->
-        <th bgcolor="%(compra_bg)s" style="padding:10px 8px;text-align:center;color:#ffffff;font-size:10.5px;font-weight:700;vertical-align:middle;border-right:1px solid rgba(255,255,255,0.2);min-width:150px;">COSTO DE COMPRA<br>UNITARIO EXW</th>
-        <th bgcolor="%(compra_bg)s" style="padding:10px 8px;text-align:center;color:#ffffff;font-size:10.5px;font-weight:700;vertical-align:middle;border-right:1px solid rgba(255,255,255,0.2);min-width:150px;">COSTO DE COMPRA<br>TOTAL EXW</th>
-        
-        <!-- Bloque Costo Puesto en Avantika antes de IVA (COP) -->
-        <th bgcolor="%(compra_bg)s" style="padding:10px 8px;text-align:center;color:#ffffff;font-size:10.5px;font-weight:700;vertical-align:middle;border-right:1px solid rgba(255,255,255,0.2);min-width:180px;">COSTO UNITARIO DE COMPRA PUESTO EN AVANTIKA ANTES DE IVA (%(moneda_empresa)s)</th>
-        <th bgcolor="%(compra_bg)s" style="padding:10px 8px;text-align:center;color:#ffffff;font-size:10.5px;font-weight:700;vertical-align:middle;border-right:2px solid #ffffff;min-width:180px;">COSTO TOTAL DE COMPRA PUESTO EN AVANTIKA ANTES DE IVA (%(moneda_empresa)s)</th>
-        
-        <!-- Bloque Precio de Venta -->
-        <th bgcolor="%(venta_bg)s" style="padding:10px 8px;text-align:center;color:#ffffff;font-size:10.5px;font-weight:700;vertical-align:middle;border-right:1px solid rgba(255,255,255,0.2);min-width:150px;">PRECIO DE VENTA<br>UNITARIO</th>
-        <th bgcolor="%(venta_bg)s" style="padding:10px 8px;text-align:center;color:#ffffff;font-size:10.5px;font-weight:700;vertical-align:middle;border-right:2px solid #ffffff;min-width:170px;">PRECIO DE VENTA TOTAL<br>ANTES DE IVA</th>
-        
-        <!-- Bloque Margen -->
-        <th bgcolor="%(teal)s" style="padding:10px 6px;text-align:center;color:#ffffff;font-size:11px;font-weight:700;vertical-align:middle;">PERCENTIL MARGEN</th>
-      </tr>
-      %(filas)s
-      <!-- Fila de Totales -->
-      <tr bgcolor="%(navy)s" style="border-top:2px solid %(navy)s;background-color:%(navy)s !important;">
-        <td style="padding:12px 8px;background:%(navy)s !important;"></td>
-        <td colspan="13" style="padding:12px 8px;font-weight:700;color:#ffffff !important;background:%(navy)s !important;font-size:13.5px;text-align:right;">TOTALES</td>
-        <td style="padding:12px 10px;text-align:right;font-weight:700;color:#ffffff !important;background:%(navy)s !important;font-size:13.5px;min-width:150px;">%(tot_exw)s</td>
-        <td style="padding:12px 8px;background:%(navy)s !important;"></td>
-        <td style="padding:12px 10px;text-align:right;font-weight:700;color:#ffffff !important;background:%(navy)s !important;font-size:13.5px;min-width:180px;">%(tot_puesto_cop)s</td>
-        <td style="padding:12px 8px;background:%(navy)s !important;"></td>
-        <td style="padding:12px 10px;text-align:right;font-weight:700;color:#ffffff !important;background:%(navy)s !important;font-size:13.5px;min-width:170px;">%(tot_venta_empresa)s</td>
-        <td style="padding:12px 8px;text-align:center;font-weight:700;color:#ffffff !important;background:%(navy)s !important;font-size:13.5px;">%(pct_total)s%%</td>
-      </tr>
-    </table>
-    </div>
-  </td></tr>
-
-  <!-- Observaciones -->
-  <tr><td style="padding:28px 0 6px;">
-    <span style="font-size:15px;font-weight:600;color:%(navy)s !important;">📝 Observaciones</span>
-    <div style="font-size:11px;color:%(gray)s !important;margin-top:2px;">Espacio libre para agregar una nota antes de enviar la solicitud.</div>
-  </td></tr>
-  <tr><td>
-    <div style="background-color:%(blanco)s;border:1px dashed %(border)s;border-radius:8px;min-height:60px;padding:12px 14px;color:#1F2937 !important;font-size:13px;">
-        &nbsp;
-    </div>
-  </td></tr>
-
-  <tr><td style="padding:34px 0 10px;text-align:center;">
-    <table cellpadding="0" cellspacing="0" style="margin:0 auto;border-collapse:collapse;">
-      <tr>
-        <td bgcolor="%(teal)s" style="background-color:%(teal)s;border-radius:26px;">
-          <a href="%(link_aprobar)s" style="display:block;padding:15px 36px;font-size:15px;font-weight:700;font-family:Arial, Helvetica, sans-serif;background-color:%(teal)s;color:#ffffff;text-decoration:none;">✔ Aprobar Compra</a>
-        </td>
-        <td style="width:16px;line-height:1px;font-size:1px;">&nbsp;</td>
-        <td bgcolor="%(navy)s" style="background-color:%(navy)s;border-radius:26px;">
-          <a href="%(link)s" style="display:block;padding:15px 34px;font-size:15px;font-weight:700;font-family:Arial, Helvetica, sans-serif;background-color:%(navy)s;color:#ffffff;text-decoration:none;">Ver en Odoo</a>
-        </td>
-        %(boton_rechazar)s
-      </tr>
-    </table>
-  </td></tr>
-
-  <tr><td style="padding-top:24px;text-align:center;border-top:1px solid %(border)s;margin-top:20px;">
-    <div style="font-size:11px;color:%(gray)s !important;padding-top:14px;">Generado automáticamente desde Odoo · %(empresa)s</div>
-  </td></tr>
-
-</table>
-</div>
+  <!-- Observaciones -->  
+  <tr><td style="padding:28px 0 6px;">  
+    <span style="font-size:15px;font-weight:600;color:%(navy)s !important;">📝 Observaciones</span>  
+    <div style="font-size:11px;color:%(gray)s !important;margin-top:2px;">Espacio libre para agregar una nota antes de enviar la solicitud.</div>  
+  </td></tr>  
+  <tr><td>  
+    <div contenteditable="true" data-oe-protected="false" style="background:%(blanco)s !important;border:1px dashed %(border)s;border-radius:8px;min-height:60px;padding:12px 14px;color:#1F2937 !important;font-size:13px;">  
+        &nbsp;  
+    </div>  
+  </td></tr>  
+   
+  <tr><td style="padding:34px 0 10px;text-align:center;">  
+    <table cellpadding="0" cellspacing="0" style="margin:0 auto;border-collapse:collapse;">  
+      <tr>  
+        <td bgcolor="%(teal)s" style="background-color:%(teal)s;border-radius:26px;">  
+          <a href="%(link_aprobar)s" style="display:block;padding:15px 36px;font-size:15px;font-weight:700;font-family:Arial, Helvetica, sans-serif;background-color:%(teal)s;color:#ffffff;text-decoration:none;">✔ Aprobar Compra</a>  
+        </td>  
+        <td style="width:16px;line-height:1px;font-size:1px;">&nbsp;</td>  
+        <td bgcolor="%(navy)s" style="background-color:%(navy)s;border-radius:26px;">  
+          <a href="%(link)s" style="display:block;padding:15px 34px;font-size:15px;font-weight:700;font-family:Arial, Helvetica, sans-serif;background-color:%(navy)s;color:#ffffff;text-decoration:none;">Ver en Odoo</a>  
+        </td>  
+        %(boton_rechazar)s  
+      </tr>  
+    </table>  
+  </td></tr>  
+   
+  <tr><td style="padding-top:24px;text-align:center;border-top:1px solid %(border)s;margin-top:20px;">  
+    <div style="font-size:11px;color:%(gray)s !important;padding-top:14px;">Generado automáticamente desde Odoo · %(empresa)s</div>  
+  </td></tr>  
+   
+</table>  
+</div>  
 ''' % {
     'bg': BG_LIGHT,
     'navy': NAVY,
@@ -524,20 +802,26 @@ html = '''
     ) if hay_factor else '',
     'fila_tasa': fila_tasa_html,
     'filas': filas_html,
+    'seccion_kits': html_kits_seccion,
     'tot_exw': fmt_moneda(total_exw_moneda_compra, moneda_oc),
     'tot_puesto_cop': fmt_moneda(total_puesto_convertido_empresa, MONEDA_EMPRESA),
-    'tot_venta_empresa': fmt_moneda(total_venta_moneda_empresa, MONEDA_EMPRESA),
-    'pct_total': '%.1f' % pct_ponderado,
-    'color_total': color_pct(pct_ponderado),
+    'tot_venta_card': '—' if todo_es_kit else fmt_moneda(total_venta_moneda_empresa, MONEDA_EMPRESA),
+    'tot_venta_fila': '' if todo_es_kit else fmt_moneda(total_venta_moneda_empresa, MONEDA_EMPRESA),
+    'pct_total_card': pct_total_card,
+    'pct_total_fila': pct_total_fila,
+    'color_total': color_total_pct,
     'link': link_po,
     'link_aprobar': link_aprobar,
     'boton_rechazar': boton_rechazar_html,
 }
 
-# ------------------------------------------------
-# SECCIÓN 3 ► ABRIR PREVISUALIZACIÓN ANTES DE ENVIAR
-# ------------------------------------------------
-subject = 'Aprobación de compra %s - Rentabilidad %.1f%%' % (num_oc, pct_ponderado)
+# ------------------------------------------------  
+# SECCIÓN 3 ► ABRIR PREVISUALIZACIÓN ANTES DE ENVIAR  
+# ------------------------------------------------  
+if todo_es_kit:
+    subject = 'Aprobación de compra %s' % num_oc
+else:
+    subject = 'Aprobación de compra %s - Rentabilidad %.1f%%' % (num_oc, pct_ponderado)
 
 action = {
     'type': 'ir.actions.act_window',
